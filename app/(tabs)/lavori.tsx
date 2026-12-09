@@ -1,0 +1,175 @@
+import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { useMemo, useState } from "react";
+import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { Protected } from "@/src/lib/auth";
+import { api } from "@/src/lib/api";
+import { eur, fmtDate, JOB_STATUS_LABELS, WORK_TYPE_LABELS } from "@/src/lib/format";
+import type { Job } from "@/src/lib/types";
+import { VoiceFab } from "@/src/components/voice-fab";
+import { usesNativeTabs } from "@/src/navigation";
+import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView } from "@/src/components/ui";
+import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
+
+const STATUS_FILTERS: { value: string; label: string }[] = [
+  { value: "tutti", label: "Tutti" },
+  { value: "da_fare", label: "Da fare" },
+  { value: "in_corso", label: "In corso" },
+  { value: "collaudo", label: "Collaudo" },
+  { value: "completato", label: "Completati" },
+  { value: "consegnato", label: "Consegnati" },
+];
+
+const STATUS_TONES: Record<string, "neutral" | "info" | "warning" | "success" | "brand"> = {
+  da_fare: "neutral",
+  in_corso: "info",
+  collaudo: "warning",
+  completato: "success",
+  consegnato: "brand",
+};
+
+export default function LavoriScreen() {
+  return (
+    <Protected>
+      <Lavori />
+    </Protected>
+  );
+}
+
+function Lavori() {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const bottomChrome = usesNativeTabs ? insets.bottom : 0;
+
+  const [status, setStatus] = useState("tutti");
+  const [search, setSearch] = useState("");
+
+  const q = useQuery({ queryKey: ["jobs"], queryFn: () => api.get<Job[]>("/api/jobs") });
+
+  const filtered = useMemo(() => {
+    let list = q.data ?? [];
+    if (status !== "tutti") list = list.filter((j) => j.status === status);
+    const s = search.trim().toLowerCase();
+    if (s) {
+      list = list.filter((j) => [j.customer_name, j.vehicle, j.plate, j.description].some((f) => (f ?? "").toLowerCase().includes(s)));
+    }
+    return list;
+  }, [q.data, status, search]);
+
+  const activeCount = (q.data ?? []).filter((j) => ["da_fare", "in_corso", "collaudo"].includes(j.status)).length;
+
+  return (
+    <Protected>
+      <View style={styles.screen} testID="lavori-screen">
+        <Header
+          title="Lavori"
+          subtitle={`${activeCount} attivi · ${q.data?.length ?? 0} totali`}
+          right={
+            <View style={{ flexDirection: "row" }}>
+              <IconButton icon="car-wrench" onPress={() => router.push("/storico-guasti")} testID="lavori-guasti-button" />
+              <IconButton icon="calendar-month-outline" onPress={() => router.push("/calendario")} testID="lavori-calendario-button" tone="brand" />
+            </View>
+          }
+        />
+        <View style={styles.searchWrap}>
+          <Input
+            testID="lavori-search-input"
+            placeholder="Cerca cliente, targa, veicolo…"
+            value={search}
+            onChangeText={setSearch}
+            returnKeyType="search"
+            clearButtonMode="while-editing"
+          />
+        </View>
+        <ChipRow testID="lavori-filter-chips">
+          {STATUS_FILTERS.map((f) => (
+            <Chip key={f.value} label={f.label} selected={status === f.value} onPress={() => setStatus(f.value)} testID={`lavori-filter-${f.value}`} />
+          ))}
+        </ChipRow>
+
+        {q.isLoading ? (
+          <LoadingView />
+        ) : q.isError ? (
+          <ErrorBanner message="Errore di caricamento ordini" onRetry={() => q.refetch()} />
+        ) : (
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: 130 + bottomChrome }}
+            refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor={colors.brandPrimary} />}
+            renderItem={({ item }) => <JobCard job={item} onPress={() => router.push(`/lavoro/${item.id}`)} />}
+            ListEmptyComponent={
+              <EmptyState
+                icon="wrench-outline"
+                title="Nessun ordine di riparazione attivo"
+                message={search || status !== "tutti" ? "Nessun risultato per i filtri attivi" : "Crea il primo ordine per un cliente"}
+                actionLabel={search || status !== "tutti" ? undefined : "Nuovo ordine"}
+                onAction={search || status !== "tutti" ? undefined : () => router.push("/lavoro/nuova")}
+                testID="lavori-empty"
+              />
+            }
+          />
+        )}
+
+        <FAB label="Nuovo lavoro" icon="plus" onPress={() => router.push("/lavoro/nuova")} bottom={bottomChrome + 16} testID="nuovo-lavoro-fab" />
+
+        <VoiceFab bottom={bottomChrome + 16} />
+      </View>
+    </Protected>
+  );
+}
+
+export function JobCard({ job, onPress }: { job: Job; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      testID={`job-card-${job.id}`}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, pressed && { opacity: 0.85 }]}
+    >
+      <View style={styles.rowBetween}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <View style={styles.rowLeft}>
+            {job.priority === "urgente" ? <Badge label="URGENTE" tone="error" /> : job.priority === "alta" ? <Badge label="ALTA" tone="warning" /> : null}
+            <Text style={styles.customer}>{job.customer_name}</Text>
+          </View>
+          <Text style={styles.sub}>{[job.vehicle, job.plate].filter(Boolean).join(" · ") || "Veicolo non indicato"}</Text>
+          <Text style={styles.sub}>
+            {WORK_TYPE_LABELS[job.work_type] ?? job.work_type}
+            {job.scheduled_date ? ` · ${fmtDate(job.scheduled_date)}` : ""}
+          </Text>
+        </View>
+        <View style={styles.rightCol}>
+          <Badge label={JOB_STATUS_LABELS[job.status] ?? String(job.status)} tone={STATUS_TONES[job.status] ?? "neutral"} testID={`job-status-${job.id}`} />
+          {job.price > 0 ? <Text style={styles.price}>{eur(job.price)}</Text> : null}
+        </View>
+      </View>
+      {job.description ? <Text style={styles.desc} numberOfLines={1}>{job.description}</Text> : null}
+    </Pressable>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
+  screen: { flex: 1, backgroundColor: colors.surface },
+  searchWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
+  card: {
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
+  rowLeft: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
+  customer: { color: colors.onSurface, fontSize: fontSizes.lg, fontWeight: "700" },
+  sub: { color: colors.muted, fontSize: fontSizes.sm },
+  desc: { color: colors.onSurfaceSecondary, fontSize: fontSizes.sm, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: spacing.sm },
+  rightCol: { alignItems: "flex-end", gap: 6 },
+  price: { color: colors.brandPrimary, fontFamily: fonts.displayBold, fontSize: fontSizes.lg },
+}));

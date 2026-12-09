@@ -1,0 +1,338 @@
+// Endpoint del magazzino eseguiti sul telefono: stesse risposte del server, così le schermate non cambiano.
+
+import { db, newId, nowIso, save, type Doc, type LPart } from "@/src/local/store";
+
+export class LocalError extends Error {
+  constructor(
+    message: string,
+    public status = 400,
+  ) {
+    super(message);
+  }
+}
+
+type User = { name?: string; email?: string } | null;
+const norm = (c: string) => (c || "").replace(/[\s.\-/]/g, "").toUpperCase();
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+async function whName(vid: string | null | undefined): Promise<string> {
+  if (!vid) return "Officina";
+  return (await db()).vans.find((v) => v.id === vid)?.name || "Furgone";
+}
+
+async function getPart(id: string): Promise<LPart> {
+  const p = (await db()).parts.find((x) => x.id === id && !x.deleted_at);
+  if (!p) throw new LocalError("Ricambio non trovato", 404);
+  return p;
+}
+
+async function logMove(p: LPart, kind: string, qty: number, user: User, extra: { to?: string | null; dest?: string; note?: string; job?: Doc } = {}) {
+  const from = p.vehicle_id || null;
+  const m: Doc = {
+    id: newId(), part_id: p.id, part_name: p.name, code: p.code, kind, quantity: r2(qty), from_name: await whName(from),
+    part_ids: [p.id, ...(extra.dest ? [extra.dest] : [])], from_wh: from || "officina", warehouses: [from || "officina"],
+    user_name: user?.name || user?.email || "", note: extra.note ?? "", created_at: nowIso(), unit_price: r2(p.sale_price || 0),
+  };
+  if (extra.to !== undefined) {
+    m.to_name = await whName(extra.to);
+    m.to_wh = extra.to || "officina";
+    (m.warehouses as string[]).push(extra.to || "officina");
+  }
+  if (extra.job) {
+    m.job_id = extra.job.id;
+    m.job_label = [extra.job.customer_name, extra.job.vehicle].filter(Boolean).join(" · ");
+  }
+  (await db()).moves.unshift(m);
+}
+
+function matches(p: LPart, search: string): boolean {
+  const s = search.toLowerCase().trim();
+  if (!s) return true;
+  const hay = [p.name, p.code, p.supplier, ...(p.alt_codes ?? []).map((a) => a.code)].join(" ").toLowerCase();
+  if (s.split(/\s+/).every((w) => hay.includes(w))) return true;
+  const c = norm(s);
+  return c.length >= 3 && [p.code, ...(p.alt_codes ?? []).map((a) => a.code)].some((x) => norm(x).includes(c));
+}
+
+async function moveStock(src: LPart, dest: string | null, qty: number, user: User, note = ""): Promise<string> {
+  if ((src.vehicle_id || null) === dest) throw new LocalError("Il ricambio è già in questo magazzino");
+  qty = r2(qty);
+  if (src.quantity < qty) throw new LocalError(`${src.name}: disponibili solo ${src.quantity} pz`);
+  const d = await db();
+  src.quantity = r2(src.quantity - qty);
+  let target = d.parts.find((p) => !p.deleted_at && (p.vehicle_id || null) === dest && p.name === src.name && p.code === src.code);
+  if (target) target.quantity = r2(target.quantity + qty);
+  else {
+    target = { ...src, id: newId(), quantity: qty, min_stock: 0, location: "", vehicle_id: dest, created_at: nowIso() };
+    d.parts.push(target);
+  }
+  await logMove(src, "trasferimento", qty, user, { to: dest, dest: target.id, note });
+  return target.id;
+}
+
+async function loadOut(it: Doc) {
+  const p = (await db()).parts.find((x) => x.id === it.part_id && !x.deleted_at);
+  return { ...it, loaded: !!it.loaded, jobs: it.jobs ?? [], workshop_available: p?.quantity ?? 0 };
+}
+
+const PART_FIELDS = ["name", "code", "alt_codes", "category", "quantity", "min_stock", "purchase_price", "purchase_price_vat", "sale_price", "supplier", "location"] as const;
+
+function cleanAlt(list: unknown, main: string) {
+  const out: { code: string; label: string }[] = [];
+  for (const a of (list as { code?: string; label?: string }[]) ?? []) {
+    const c = String(a?.code ?? "").trim().toUpperCase();
+    if (c && norm(c) !== norm(main) && !out.some((x) => norm(x.code) === norm(c))) out.push({ code: c, label: String(a?.label ?? "").slice(0, 30) });
+  }
+  return out.slice(0, 15);
+}
+
+// restituisce undefined se l'endpoint non è del magazzino (va al server)
+export async function handleLocal(method: string, path: string, body: Record<string, unknown> | null, user: User): Promise<unknown> {
+  const [p, qs] = path.split("?");
+  const q = new URLSearchParams(qs ?? "");
+  const seg = p.replace(/^\/api\//, "").split("/");
+  const d = await db();
+
+  if (seg[0] === "parts" && !["scan", "identify", "pricelist"].includes(seg[1] ?? "")) {
+    if (seg.length === 1 && method === "GET") {
+      const wh = q.get("warehouse") || "officina";
+      const cat = q.get("category") || "tutti";
+      let list = d.parts.filter((x) => !x.deleted_at && (wh === "tutti" || (wh === "officina" ? !x.vehicle_id : x.vehicle_id === wh)));
+      if (cat !== "tutti") list = list.filter((x) => x.category === cat);
+      const s = q.get("search") || "";
+      if (s) list = list.filter((x) => matches(x, s));
+      if (q.get("low_stock") === "1") list = list.filter((x) => x.quantity <= x.min_stock);
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    if (seg.length === 1 && method === "POST") {
+      const b = body ?? {};
+      if (!String(b.name ?? "").trim()) throw new LocalError("Il nome è obbligatorio");
+      const part: LPart = {
+        id: newId(), name: String(b.name).trim(), code: String(b.code ?? "").trim().toUpperCase(), alt_codes: [], category: String(b.category ?? "ricambi"),
+        quantity: Number(b.quantity ?? 0), min_stock: Number(b.min_stock ?? 0), purchase_price: Number(b.purchase_price ?? 0),
+        purchase_price_vat: (b.purchase_price_vat as number) ?? null, sale_price: Number(b.sale_price ?? 0), supplier: String(b.supplier ?? ""),
+        location: String(b.location ?? ""), vehicle_id: (b.vehicle_id as string) || null, created_at: nowIso(),
+      };
+      part.alt_codes = cleanAlt(b.alt_codes, part.code);
+      d.parts.push(part);
+      if (part.quantity > 0) await logMove(part, "nuovo", part.quantity, user);
+      if (part.purchase_price && !part.vehicle_id) d.prices.unshift({ id: newId(), part_id: part.id, price: part.purchase_price, quantity: part.quantity || null, supplier: part.supplier, kind: "iniziale", user_name: user?.name ?? "", date: nowIso() });
+      await save();
+      return part;
+    }
+    const part = await getPart(seg[1]);
+    if (seg.length === 2) {
+      if (method === "GET") return part;
+      if (method === "DELETE") {
+        part.deleted_at = nowIso();
+        await logMove(part, "eliminato", -part.quantity, user);
+        await save();
+        return null;
+      }
+      if (method === "PATCH") {
+        const b = body ?? {};
+        const before = part.quantity;
+        const oldPrice = part.purchase_price;
+        for (const f of PART_FIELDS) if (f in b && b[f] !== undefined && b[f] !== null) (part as unknown as Record<string, unknown>)[f] = b[f];
+        if ("code" in b) part.code = String(part.code).trim().toUpperCase();
+        if ("alt_codes" in b || "code" in b) part.alt_codes = cleanAlt(part.alt_codes, part.code);
+        if (part.purchase_price !== oldPrice && !part.vehicle_id) d.prices.unshift({ id: newId(), part_id: part.id, price: part.purchase_price, quantity: null, supplier: part.supplier, kind: "modifica", user_name: user?.name ?? "", date: nowIso() });
+        if (Math.abs(part.quantity - before) > 0.001) await logMove(part, "rettifica", part.quantity - before, user);
+        await save();
+        return part;
+      }
+    }
+    if (seg[2] === "stock" && method === "POST") {
+      const nq = Math.max(0, r2(part.quantity + Number(body?.delta ?? 0)));
+      const diff = nq - part.quantity;
+      part.quantity = nq;
+      if (Math.abs(diff) > 0.001) await logMove(part, diff > 0 ? "carico" : "scarico", diff, user);
+      await save();
+      return part;
+    }
+    if (seg[2] === "transfer" && method === "POST") {
+      const to = String(body?.to ?? "officina");
+      const dest = await moveStock(part, to === "officina" ? null : to, Number(body?.quantity ?? 0), user);
+      await save();
+      return { source: part, destination_id: dest };
+    }
+    if (seg[2] === "copy" && method === "POST") {
+      const to = String(body?.to ?? "same");
+      const dest = to === "same" ? part.vehicle_id : to === "officina" ? null : to;
+      const same = (part.vehicle_id || null) === (dest || null);
+      const c: LPart = { ...part, id: newId(), name: part.name + (same ? " (copia)" : ""), quantity: 0, vehicle_id: dest || null, created_at: nowIso() };
+      d.parts.push(c);
+      await save();
+      return c;
+    }
+    if (seg[2] === "equivalents" && method === "GET") {
+      const mine = new Set([part.code, ...(part.alt_codes ?? []).map((a) => a.code)].map(norm).filter(Boolean));
+      const out = [];
+      for (const x of d.parts) {
+        if (x.deleted_at || x.id === part.id) continue;
+        const codes: [string, string][] = [[x.code, "Principale"], ...(x.alt_codes ?? []).map((a) => [a.code, a.label] as [string, string])];
+        const matched = codes.filter(([c]) => c && mine.has(norm(c))).map(([code, label]) => ({ code, label }));
+        if (matched.length) out.push({ ...x, warehouse: await whName(x.vehicle_id), matched });
+      }
+      return out.sort((a, b) => Number(a.quantity <= 0) - Number(b.quantity <= 0) || Number(!!a.vehicle_id) - Number(!!b.vehicle_id) || b.quantity - a.quantity);
+    }
+    if (seg[2] === "prices" && method === "GET") {
+      let entries = d.prices.filter((e) => e.part_id === part.id).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      if (!entries.length && part.purchase_price) entries = [{ id: "attuale", price: part.purchase_price, quantity: null, supplier: part.supplier, kind: "iniziale", user_name: "", date: part.created_at }];
+      const years: Record<number, { prices: number[]; w: number; q: number; s: Set<string> }> = {};
+      for (const e of entries) {
+        const y = (years[new Date(String(e.date)).getFullYear()] ??= { prices: [], w: 0, q: 0, s: new Set() });
+        y.prices.push(Number(e.price));
+        if (e.quantity) {
+          y.w += Number(e.price) * Number(e.quantity);
+          y.q += Number(e.quantity);
+        }
+        if (e.supplier) y.s.add(String(e.supplier));
+      }
+      let prev: number | null = null;
+      const yrs = Object.keys(years).map(Number).sort().map((yr) => {
+        const y = years[yr];
+        const avg = r2(y.q ? y.w / y.q : y.prices.reduce((a, b) => a + b, 0) / y.prices.length);
+        const row = { year: yr, avg, min: Math.min(...y.prices), max: Math.max(...y.prices), count: y.prices.length, quantity: r2(y.q), suppliers: [...y.s].sort(), change_pct: prev ? Math.round(((avg - prev) / prev) * 1000) / 10 : null };
+        prev = avg;
+        return row;
+      });
+      const comp: Record<string, { supplier: string; last_price: number; last_date: unknown; min_price: number; count: number; best?: boolean }> = {};
+      for (const e of entries) {
+        if (!e.supplier || e.kind === "modifica") continue;
+        const k = String(e.supplier).toLowerCase();
+        const c = (comp[k] ??= { supplier: String(e.supplier), last_price: Number(e.price), last_date: e.date, min_price: Number(e.price), count: 0 });
+        c.min_price = Math.min(c.min_price, Number(e.price));
+        c.count++;
+      }
+      const sup = Object.values(comp).sort((a, b) => a.last_price - b.last_price);
+      sup.forEach((c, i) => (c.best = i === 0 && sup.length > 1));
+      return { current: part.purchase_price, entries, years: yrs.reverse(), suppliers: sup };
+    }
+    return undefined; // acquisti con fattura ecc.: server
+  }
+
+  if (seg[0] === "moves" && method === "GET") {
+    let list = d.moves;
+    const pid = q.get("part_id");
+    const wh = q.get("warehouse");
+    const kind = q.get("kind");
+    if (pid) list = list.filter((m) => m.part_id === pid || (m.part_ids as string[] | undefined)?.includes(pid));
+    if (wh) list = list.filter((m) => (m.warehouses as string[] | undefined)?.includes(wh));
+    if (kind) list = list.filter((m) => m.kind === kind);
+    return list.slice(0, Number(q.get("limit") || 200));
+  }
+
+  if (seg[0] === "vans" && seg[1]) {
+    const vid = seg[1];
+    if (seg[2] === "loadlist") {
+      if (seg.length === 3 && method === "GET") {
+        const items = d.load_items.filter((x) => x.vehicle_id === vid).sort((a, b) => Number(!!a.loaded) - Number(!!b.loaded) || String(a.created_at).localeCompare(String(b.created_at)));
+        return Promise.all(items.map(loadOut));
+      }
+      if (seg.length === 3 && method === "POST") {
+        const part = await getPart(String(body?.part_id));
+        if (part.vehicle_id) throw new LocalError("Scegli un ricambio del magazzino officina");
+        const qty = r2(Number(body?.quantity ?? 0));
+        let it = d.load_items.find((x) => x.vehicle_id === vid && x.part_id === part.id && !x.loaded);
+        if (it) it.quantity = r2(Number(it.quantity) + qty);
+        else {
+          it = { id: newId(), vehicle_id: vid, part_id: part.id, name: part.name, code: part.code, quantity: qty, loaded: false, jobs: [], created_at: nowIso() };
+          d.load_items.push(it);
+        }
+        await save();
+        return loadOut(it);
+      }
+      if (seg.length === 3 && method === "DELETE") {
+        const all = q.get("only_loaded") === "0";
+        d.load_items = d.load_items.filter((x) => !(x.vehicle_id === vid && (all || x.loaded)));
+        await save();
+        return null;
+      }
+      const it = d.load_items.find((x) => x.id === seg[3] && x.vehicle_id === vid);
+      if (!it) throw new LocalError("Voce non trovata", 404);
+      if (seg[4] === "load" && method === "POST") {
+        if (it.loaded) throw new LocalError("Voce già caricata", 409);
+        await moveStock(await getPart(String(it.part_id)), vid, Number(it.quantity), user, "Lista di carico");
+        Object.assign(it, { loaded: true, loaded_at: nowIso(), loaded_by: user?.name || user?.email || "" });
+        await save();
+        return loadOut(it);
+      }
+      if (seg.length === 4 && method === "DELETE") {
+        d.load_items = d.load_items.filter((x) => x !== it);
+        await save();
+        return null;
+      }
+      if (seg.length === 4 && method === "PATCH") {
+        if (body?.quantity) it.quantity = r2(Number(body.quantity));
+        await save();
+        return loadOut(it);
+      }
+    }
+    if (seg[2] === "inventory" && method === "POST") {
+      const items = (body?.items as { part_id: string; counted: number }[]) ?? [];
+      const checked = await Promise.all(items.map(async (i) => ({ i, p: await getPart(i.part_id) })));
+      const fixed = [];
+      for (const { i, p } of checked) {
+        if (p.vehicle_id !== vid) throw new LocalError(`${p.name}: non è in questo furgone`);
+        const diff = r2(i.counted - p.quantity);
+        if (Math.abs(diff) < 0.001) continue;
+        const was = p.quantity;
+        p.quantity = r2(i.counted);
+        await logMove(p, "inventario", diff, user, { note: `Contati ${i.counted}, erano ${was}` });
+        fixed.push({ part_id: p.id, name: p.name, diff });
+      }
+      await save();
+      return { fixed };
+    }
+    if (seg[2] === "refill" && method === "GET") {
+      const out = [];
+      for (const p of d.parts.filter((x) => !x.deleted_at && x.vehicle_id === vid && x.min_stock > 0 && x.quantity <= x.min_stock)) {
+        const twin = d.parts.find((x) => !x.deleted_at && !x.vehicle_id && x.name === p.name && x.code === p.code);
+        const need = r2(2 * p.min_stock - p.quantity);
+        out.push({ part_id: p.id, name: p.name, code: p.code, quantity: p.quantity, min_stock: p.min_stock, target: 2 * p.min_stock, need, workshop_available: twin?.quantity ?? 0, proposed: r2(Math.max(0, Math.min(need, twin?.quantity ?? 0))) });
+      }
+      return out;
+    }
+    if (seg[2] === "refill" && method === "POST") {
+      const moved = [];
+      const errors = [];
+      for (const it of (body?.items as { part_id: string; quantity: number }[]) ?? []) {
+        const van = await getPart(it.part_id);
+        const twin = d.parts.find((x) => !x.deleted_at && !x.vehicle_id && x.name === van.name && x.code === van.code);
+        if (!twin) {
+          errors.push(`${van.name}: non presente in officina`);
+          continue;
+        }
+        try {
+          await moveStock(twin, vid, it.quantity, user, "Ricarica furgone");
+          moved.push({ name: van.name, quantity: it.quantity });
+        } catch (e) {
+          errors.push((e as Error).message);
+        }
+      }
+      await save();
+      return { moved, errors };
+    }
+  }
+  return undefined;
+}
+
+// Ricambi nei lavori (i lavori restano sul server): scarico/reso sul telefono
+export async function localJobPart(job: Doc, partId: string, qty: number, user: User) {
+  const part = await getPart(partId);
+  qty = r2(qty);
+  if (part.quantity < qty) throw new LocalError(`Giacenza insufficiente: disponibili ${part.quantity} pz`);
+  part.quantity = r2(part.quantity - qty);
+  await logMove(part, "lavoro", -qty, user, { job });
+  await save();
+  return { name: part.name, code: part.code, warehouse: await whName(part.vehicle_id), unit_price: part.sale_price || 0 };
+}
+
+export async function localJobPartReturn(job: Doc, line: { part_id: string; quantity: number }, user: User) {
+  const part = (await db()).parts.find((x) => x.id === line.part_id && !x.deleted_at);
+  if (!part) return;
+  part.quantity = r2(part.quantity + line.quantity);
+  await logMove(part, "reso", line.quantity, user, { job });
+  await save();
+}
