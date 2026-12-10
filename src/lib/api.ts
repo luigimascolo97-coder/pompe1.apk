@@ -113,6 +113,8 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
   } catch (e) {
     // senza rete: per le letture uso l'ultima copia salvata sul telefono
     if (method === "GET" && e instanceof ApiError && e.status === 0) {
+      // Home e Lavori sul campo: i lavori in sospeso vengono dagli stessi lavori salvati visibili in "Lavori"
+      if (path === "/api/stats/dashboard") return (await O.offlineDashboard()) as T;
       const cached = (await storage.getItem(`cache:${path}`, null as never)) as T | null;
       if (cached !== null && cached !== undefined) {
         if (path === "/api/auth/me") {

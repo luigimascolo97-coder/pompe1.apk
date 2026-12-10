@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Switch, Text, View } from "react-native";
 
-import { api } from "@/src/lib/api";
+import { api, serverRequest } from "@/src/lib/api";
 import { localEnabled, replaceAll, setLocalEnabled, stats } from "@/src/local/store";
 import { Button, Card, ConfirmDialog, MaterialCommunityIcons } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
@@ -18,8 +18,7 @@ export async function autoLocalWarehouse(): Promise<void> {
   if (autoRunning || (await stats()).imported_at) return;
   autoRunning = true;
   try {
-    await setLocalEnabled(false);
-    const snap = await api.get<Snapshot>("/api/offline/warehouse");
+    const snap = await serverRequest<Snapshot>("/api/offline/warehouse"); // il magazzino resta locale anche durante la copia
     await replaceAll(snap);
     await setLocalEnabled(true);
   } catch {

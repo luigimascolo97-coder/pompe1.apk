@@ -83,6 +83,24 @@ function resolveDeep<T>(v: T): T {
 }
 
 // --- copie salvate delle schermate ---
+// riepilogo Home/Campo senza server, calcolato dai lavori salvati sul telefono
+export async function offlineDashboard() {
+  const cachedStats = ((await storage.getItem("cache:/api/stats/dashboard", null as never)) as Record<string, unknown> | null) ?? {};
+  const jobs = ((await storage.getItem("cache:/api/jobs", null as never)) as Record<string, unknown>[] | null) ?? [];
+  const pick = (j: Record<string, unknown>) => ({
+    id: String(j.id), customer_name: String(j.customer_name ?? ""), customer_kind: j.customer_kind as string | undefined, vehicle: String(j.vehicle ?? ""),
+    description: String(j.description ?? ""), notes: String(j.notes ?? ""), work_type: String(j.work_type ?? ""), updated_at: (j.updated_at as string) ?? null, scheduled_date: (j.scheduled_date as string) ?? null, status: String(j.status ?? ""),
+  });
+  const by = (a: { updated_at: string | null }, b: { updated_at: string | null }) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? ""));
+  const sospesi = jobs.filter((j) => j.status === "in_sospeso").map(pick).sort(by);
+  const prossimi = jobs.filter((j) => ["da_fare", "in_corso", "collaudo"].includes(String(j.status))).map(pick).sort((a, b) => String(a.scheduled_date ?? "9").localeCompare(String(b.scheduled_date ?? "9"))).slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    inventario_furgone: [], scorte_basse: [], scorte_basse_count: 0, scadenze: [], ...cachedStats,
+    lavori_sospesi: sospesi, prossimi_lavori: prossimi, lavori_oggi: jobs.filter((j) => String(j.scheduled_date ?? "").startsWith(today)).length,
+  };
+}
+
 export async function rememberCache(path: string) {
   if (!/^\/api\/(jobs|customers|parts|invoices|expenses)/.test(path)) return;
   await load();

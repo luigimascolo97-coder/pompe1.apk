@@ -84,6 +84,23 @@ export function FuelSheet({ vehicleId, visible, onClose, onHistory, entry }: { v
     setAuto(r.auto);
   };
 
+  const [confirmDel, setConfirmDel] = useState(false);
+  const remove = async () => {
+    if (!entry) return;
+    setBusy(true);
+    try {
+      await api.delete(`/api/vehicles/${vehicleId}/costs/${entry.id}`);
+      await Promise.all([qc.invalidateQueries({ queryKey: ["vehicle-costs"] }), qc.invalidateQueries({ queryKey: ["fuel"] })]);
+      toast.show("Rifornimento eliminato");
+      setConfirmDel(false);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Eliminazione non riuscita");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const save = async () => {
     const a = num(vals.amount);
     const l = vals.liters.trim() ? num(vals.liters) : null;
@@ -145,6 +162,16 @@ export function FuelSheet({ vehicleId, visible, onClose, onHistory, entry }: { v
           <Input label="Note" value={notes} onChangeText={setNotes} placeholder="Es. distributore, pieno" testID="fuel-notes" />
           {error ? <Text style={{ color: colors.error, fontSize: fontSizes.sm }} testID="fuel-error">{error}</Text> : null}
           <Button label={entry ? "Salva modifiche" : "Salva rifornimento"} icon="gas-station" onPress={save} loading={busy} full testID="fuel-save" />
+          {entry ? (
+            confirmDel ? (
+              <View style={styles.row}>
+                <Button label="Annulla" variant="ghost" onPress={() => setConfirmDel(false)} style={{ flex: 1 }} testID="fuel-delete-cancel" />
+                <Button label="Sì, elimina" icon="delete" variant="danger" onPress={() => void remove()} loading={busy} style={{ flex: 1 }} testID="fuel-delete-confirm" />
+              </View>
+            ) : (
+              <Button label="Elimina rifornimento" icon="delete-outline" variant="ghost" onPress={() => setConfirmDel(true)} full testID="fuel-delete" />
+            )
+          ) : null}
         </KeyboardAwareScrollView>
       </View>
     </Modal>

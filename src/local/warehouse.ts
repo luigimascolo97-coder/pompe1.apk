@@ -1,6 +1,7 @@
 // Endpoint del magazzino eseguiti sul telefono: stesse risposte del server, così le schermate non cambiano.
 
 import { db, newId, nowIso, save, type Doc, type LPart } from "@/src/local/store";
+import { handleExtra } from "@/src/local/extra";
 
 export class LocalError extends Error {
   constructor(
@@ -152,6 +153,13 @@ export async function handleLocal(method: string, path: string, body: Record<str
   const seg = p.replace(/^\/api\//, "").split("/");
   const d = await db();
 
+  let extra: unknown;
+  try {
+    extra = await handleExtra(method, seg, q, body, d.parts, d.vans); // fornitori e gasolio sul telefono
+  } catch (e) {
+    throw new LocalError(e instanceof Error ? e.message : "Errore", (e as { status?: number }).status ?? 400);
+  }
+  if (extra !== undefined) return extra;
   if (seg[0] === "parts" && seg[1] === "sync-workshop" && method === "POST") return { created: await syncWorkshopCardsLocal() };
   if (seg[0] === "parts" && !["scan", "identify", "pricelist"].includes(seg[1] ?? "")) {
     if (seg.length === 1 && method === "GET") {

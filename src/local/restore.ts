@@ -4,6 +4,7 @@
 import { storage } from "@/src/utils/storage";
 import { replaceAll, setLocalEnabled, type Doc, type LPart } from "@/src/local/store";
 import { rememberCache } from "@/src/local/outbox";
+import { restoreExtra } from "@/src/local/extra";
 
 type Raw = Record<string, unknown>;
 
@@ -59,6 +60,7 @@ export async function restoreServerDumpLocally(dump: Record<string, unknown[]>):
   await cache("/api/expenses", { items: expenses, total: expenses.reduce((a, e) => a + Number(e.amount ?? 0), 0), paid_total: 0 });
   const settings = list(dump, "settings")[0];
   if (settings) await cache("/api/settings", settings);
+  await restoreExtra(list(dump, "suppliers"), list(dump, "vehicle_costs")); // fornitori e gasolio sul telefono
   for (const j of jobs) await cache(`/api/jobs/${j.id}`, j);
   for (const c of customers) await cache(`/api/customers/${c.id}`, c);
   return { ricambi: parts.length, clienti: customers.length, lavori: jobs.length, mezzi: vehicles.length };
