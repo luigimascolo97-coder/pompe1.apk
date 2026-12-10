@@ -2,7 +2,9 @@
 // Keys match the "color" block of /app/design_guidelines.json.
 
 import { useMemo } from "react";
-import { Appearance, StyleSheet, useColorScheme } from "react-native";
+import { Appearance, StyleSheet, useColorScheme, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
+
+import { usePrefs } from "@/src/lib/prefs";
 
 export type ColorScheme = "light" | "dark";
 
@@ -46,28 +48,75 @@ const dark = {
 
 export type ThemeColors = typeof dark;
 
+// chiaro ad alto contrasto: leggibile al sole in campo
+const light: ThemeColors = {
+  surface: "#F4F5F7",
+  onSurface: "#0F1115",
+  surfaceSecondary: "#FFFFFF",
+  onSurfaceSecondary: "#111827",
+  surfaceTertiary: "#E5E7EB",
+  onSurfaceTertiary: "#0F1115",
+  surfaceInverse: "#0F1115",
+  onSurfaceInverse: "#FFFFFF",
+  muted: "#4B5563",
+  brand: "#B45309",
+  onBrand: "#FFFFFF",
+  brandPrimary: "#C2410C",
+  onBrandPrimary: "#FFFFFF",
+  brandSecondary: "#92400E",
+  onBrandSecondary: "#FFFFFF",
+  brandTertiary: "#FDE7C7",
+  onBrandTertiary: "#7C2D12",
+  success: "#047857",
+  onSuccess: "#FFFFFF",
+  warning: "#B45309",
+  onWarning: "#FFFFFF",
+  error: "#B91C1C",
+  onError: "#FFFFFF",
+  info: "#1D4ED8",
+  onInfo: "#FFFFFF",
+  border: "#D1D5DB",
+  borderStrong: "#9CA3AF",
+  divider: "#E5E7EB",
+};
+
 export const defaultScheme = "dark" satisfies ColorScheme;
 
-export const themes: { light?: ThemeColors; dark: ThemeColors } = { dark };
+export const themes: { light?: ThemeColors; dark: ThemeColors } = { dark, light };
 
 export function setColorScheme(scheme: ColorScheme | null) {
   Appearance.setColorScheme?.(scheme ?? "unspecified");
 }
 
-setColorScheme?.(themes.dark ? null : defaultScheme);
-
-export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
+// tema scelto in Impostazioni: Scuro, Chiaro o Automatico (segue il telefono)
+export function useTheme(): { scheme: ColorScheme; colors: ThemeColors; scale: number } {
   const system = useColorScheme();
-  const scheme: ColorScheme = (system === "light" || system === "dark") && themes[system] ? system : defaultScheme;
-  return { scheme, colors: themes[scheme] ?? themes.dark };
+  const { theme, uiSize } = usePrefs();
+  const scheme: ColorScheme = theme === "system" ? (system === "light" ? "light" : "dark") : theme;
+  return { scheme, colors: themes[scheme] ?? themes.dark, scale: uiSize === "large" ? 1.15 : 1 };
 }
 
-export function makeStyles<T extends StyleSheet.NamedStyles<T> | StyleSheet.NamedStyles<any>>(
-  factory: (colors: ThemeColors) => T & StyleSheet.NamedStyles<any>,
+// "Grande (tablet/furgone)": testi e altezze dei controlli più grandi
+const SCALED = ["fontSize", "lineHeight", "minHeight", "height"] as const;
+function scaleStyles<T extends Record<string, any>>(styles: T, k: number): T {
+  if (k === 1) return styles;
+  const out: Record<string, any> = {};
+  for (const [name, st] of Object.entries(styles)) {
+    const c = { ...st };
+    for (const f of SCALED) if (typeof c[f] === "number" && (f.startsWith("font") || f === "lineHeight" || c[f] <= 72)) c[f] = Math.round(c[f] * k);
+    out[name] = c;
+  }
+  return out as T;
+}
+
+type NamedStyles<T> = { [P in keyof T]: ViewStyle | TextStyle | ImageStyle };
+
+export function makeStyles<T extends NamedStyles<T> | NamedStyles<any>>(
+  factory: (colors: ThemeColors) => T & NamedStyles<any>,
 ): () => T {
   return function useStyles(): T {
-    const { colors } = useTheme();
-    return useMemo(() => StyleSheet.create(factory(colors)), [colors]);
+    const { colors, scale } = useTheme();
+    return useMemo(() => StyleSheet.create(scaleStyles(factory(colors), scale)), [colors, scale]);
   };
 }
 

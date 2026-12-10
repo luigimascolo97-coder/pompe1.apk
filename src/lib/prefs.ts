@@ -1,0 +1,55 @@
+// Preferenze dell'app salvate sul telefono (tema, dimensione, soglia scorte, promemoria, messaggio cliente).
+
+import { useSyncExternalStore } from "react";
+
+import { storage } from "@/src/utils/storage";
+
+export interface Prefs {
+  theme: "dark" | "light" | "system";
+  uiSize: "standard" | "large";
+  minStock: number; // soglia predefinita per i ricambi senza scorta minima propria
+  reminderOn: boolean;
+  reminderTime: string; // "HH:MM"
+  msgTemplate: string;
+}
+
+export const DEFAULT_TEMPLATE =
+  "{officina}\nRiepilogo lavoro per {cliente}\nMezzo: {mezzo}\n{lavoro}\nTotale: {importo}\n\nPagamento con bonifico: IBAN {iban}\nGrazie!";
+
+const DEFAULTS: Prefs = { theme: "dark", uiSize: "standard", minStock: 0, reminderOn: false, reminderTime: "19:00", msgTemplate: DEFAULT_TEMPLATE };
+const KEY = "app_prefs_v1";
+let state: Prefs = DEFAULTS;
+const listeners = new Set<() => void>();
+
+export async function loadPrefs(): Promise<Prefs> {
+  const saved = (await storage.getItem(KEY, null as never)) as Partial<Prefs> | null;
+  state = { ...DEFAULTS, ...(saved ?? {}) };
+  listeners.forEach((l) => l());
+  return state;
+}
+
+export function getPrefs(): Prefs {
+  return state;
+}
+
+export async function setPrefs(patch: Partial<Prefs>) {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+  await storage.setItem(KEY, state as never);
+}
+
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+};
+
+export function usePrefs(): Prefs {
+  return useSyncExternalStore(subscribe, getPrefs, getPrefs);
+}
+
+// riempie il modello messaggio con i dati del lavoro
+export function fillTemplate(tpl: string, v: Record<string, string>): string {
+  return tpl.replace(/\{(\w+)\}/g, (_, k: string) => v[k] ?? "").replace(/\n{3,}/g, "\n\n").trim();
+}

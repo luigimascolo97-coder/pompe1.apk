@@ -14,6 +14,59 @@ export class LocalError extends Error {
 type User = { name?: string; email?: string } | null;
 const norm = (c: string) => (c || "").replace(/[\s.\-/]/g, "").toUpperCase();
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const normName = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const codesOf = (p: Pick<LPart, "code" | "alt_codes">) => new Set([p.code, ...(p.alt_codes ?? []).map((a) => a.code)].map(norm).filter(Boolean));
+
+// stesso prodotto in un magazzino (null = officina): codice uguale (anche alternativo) o, senza codice, stesso nome
+function findTwin(parts: LPart[], part: Pick<LPart, "name" | "code" | "alt_codes">, wh: string | null): LPart | undefined {
+  const mine = codesOf(part);
+  const main = norm(part.code);
+  let byCode: LPart | undefined;
+  let byName: LPart | undefined;
+  for (const p of parts) {
+    if (p.deleted_at || (p.vehicle_id || null) !== wh) continue;
+    if (main && norm(p.code) === main) return p;
+    const codes = codesOf(p);
+    if ([...mine].some((c) => codes.has(c))) byCode ??= p;
+    else if (normName(p.name) && normName(p.name) === normName(part.name) && !(mine.size && codes.size)) byName ??= p;
+  }
+  return byCode ?? byName;
+}
+
+function ensureWorkshopCard(parts: LPart[], van: LPart): LPart {
+  let t = findTwin(parts, van, null);
+  if (!t) {
+    t = { ...van, id: newId(), quantity: 0, min_stock: 0, location: "", vehicle_id: null, created_at: nowIso() };
+    parts.push(t);
+  }
+  return t;
+}
+
+// pezzi saliti sul furgone: scheda anche in officina e scarico da lì (mai sotto zero)
+async function drawFromWorkshop(van: LPart, qty: number, user: User): Promise<string> {
+  const d = await db();
+  const existed = !!findTwin(d.parts, van, null);
+  const t = ensureWorkshopCard(d.parts, van);
+  const take = r2(Math.min(qty, Math.max(0, t.quantity)));
+  if (take > 0) {
+    t.quantity = r2(t.quantity - take);
+    await logMove(t, "trasferimento", take, user, { to: van.vehicle_id, dest: van.id, note: "Caricato sul furgone" });
+  }
+  const short = r2(qty - take);
+  if (short <= 0) return "";
+  if (!existed) return "Scheda creata anche in Officina (giacenza officina 0, niente da scaricare)";
+  if (take <= 0) return "In Officina non ce n'erano: giacenza officina invariata";
+  return `In Officina ne mancavano ${short}: scaricati solo ${take}`;
+}
+
+export async function syncWorkshopCardsLocal(): Promise<number> {
+  const d = await db();
+  const before = d.parts.length;
+  for (const p of d.parts.filter((x) => !x.deleted_at && x.vehicle_id)) ensureWorkshopCard(d.parts, p);
+  const created = d.parts.length - before;
+  if (created) await save();
+  return created;
+}
 
 async function whName(vid: string | null | undefined): Promise<string> {
   if (!vid) return "Officina";
@@ -60,7 +113,7 @@ async function moveStock(src: LPart, dest: string | null, qty: number, user: Use
   if (src.quantity < qty) throw new LocalError(`${src.name}: disponibili solo ${src.quantity} pz`);
   const d = await db();
   src.quantity = r2(src.quantity - qty);
-  let target = d.parts.find((p) => !p.deleted_at && (p.vehicle_id || null) === dest && p.name === src.name && p.code === src.code);
+  let target = findTwin(d.parts, src, dest);
   if (target) target.quantity = r2(target.quantity + qty);
   else {
     target = { ...src, id: newId(), quantity: qty, min_stock: 0, location: "", vehicle_id: dest, created_at: nowIso() };
@@ -93,6 +146,7 @@ export async function handleLocal(method: string, path: string, body: Record<str
   const seg = p.replace(/^\/api\//, "").split("/");
   const d = await db();
 
+  if (seg[0] === "parts" && seg[1] === "sync-workshop" && method === "POST") return { created: await syncWorkshopCardsLocal() };
   if (seg[0] === "parts" && !["scan", "identify", "pricelist"].includes(seg[1] ?? "")) {
     if (seg.length === 1 && method === "GET") {
       const wh = q.get("warehouse") || "officina";
@@ -114,11 +168,28 @@ export async function handleLocal(method: string, path: string, body: Record<str
         location: String(b.location ?? ""), vehicle_id: (b.vehicle_id as string) || null, created_at: nowIso(),
       };
       part.alt_codes = cleanAlt(b.alt_codes, part.code);
+      if (!part.vehicle_id) {
+        // officina: prodotto già presente -> aggiorno la scheda, niente doppioni
+        const twin = findTwin(d.parts, part, null);
+        if (twin) {
+          for (const f of ["code", "category", "purchase_price", "sale_price", "supplier", "location", "min_stock"] as const) {
+            if (part[f] && !twin[f]) (twin as unknown as Record<string, unknown>)[f] = part[f];
+          }
+          if (part.alt_codes.length) twin.alt_codes = cleanAlt([...(twin.alt_codes ?? []), ...part.alt_codes], twin.code);
+          if (part.quantity > 0) {
+            twin.quantity = r2(twin.quantity + part.quantity);
+            await logMove(twin, "carico", part.quantity, user, { note: "Prodotto già presente: scheda aggiornata" });
+          }
+          await save();
+          return { ...twin, merged: true };
+        }
+      }
       d.parts.push(part);
       if (part.quantity > 0) await logMove(part, "nuovo", part.quantity, user);
       if (part.purchase_price && !part.vehicle_id) d.prices.unshift({ id: newId(), part_id: part.id, price: part.purchase_price, quantity: part.quantity || null, supplier: part.supplier, kind: "iniziale", user_name: user?.name ?? "", date: nowIso() });
+      const warn = part.vehicle_id ? await drawFromWorkshop(part, part.quantity, user) : "";
       await save();
-      return part;
+      return warn ? { ...part, workshop_note: warn } : part;
     }
     const part = await getPart(seg[1]);
     if (seg.length === 2) {
@@ -138,8 +209,13 @@ export async function handleLocal(method: string, path: string, body: Record<str
         if ("alt_codes" in b || "code" in b) part.alt_codes = cleanAlt(part.alt_codes, part.code);
         if (part.purchase_price !== oldPrice && !part.vehicle_id) d.prices.unshift({ id: newId(), part_id: part.id, price: part.purchase_price, quantity: null, supplier: part.supplier, kind: "modifica", user_name: user?.name ?? "", date: nowIso() });
         if (Math.abs(part.quantity - before) > 0.001) await logMove(part, "rettifica", part.quantity - before, user);
+        let warn = "";
+        if (part.vehicle_id) {
+          if (part.quantity - before > 0.001) warn = await drawFromWorkshop(part, r2(part.quantity - before), user);
+          else ensureWorkshopCard(d.parts, part);
+        }
         await save();
-        return part;
+        return warn ? { ...part, workshop_note: warn } : part;
       }
     }
     if (seg[2] === "stock" && method === "POST") {
@@ -147,8 +223,9 @@ export async function handleLocal(method: string, path: string, body: Record<str
       const diff = nq - part.quantity;
       part.quantity = nq;
       if (Math.abs(diff) > 0.001) await logMove(part, diff > 0 ? "carico" : "scarico", diff, user);
+      const warn = part.vehicle_id && diff > 0.001 ? await drawFromWorkshop(part, r2(diff), user) : "";
       await save();
-      return part;
+      return warn ? { ...part, workshop_note: warn } : part;
     }
     if (seg[2] === "transfer" && method === "POST") {
       const to = String(body?.to ?? "officina");
@@ -288,7 +365,7 @@ export async function handleLocal(method: string, path: string, body: Record<str
     if (seg[2] === "refill" && method === "GET") {
       const out = [];
       for (const p of d.parts.filter((x) => !x.deleted_at && x.vehicle_id === vid && x.min_stock > 0 && x.quantity <= x.min_stock)) {
-        const twin = d.parts.find((x) => !x.deleted_at && !x.vehicle_id && x.name === p.name && x.code === p.code);
+        const twin = findTwin(d.parts, p, null);
         const need = r2(2 * p.min_stock - p.quantity);
         out.push({ part_id: p.id, name: p.name, code: p.code, quantity: p.quantity, min_stock: p.min_stock, target: 2 * p.min_stock, need, workshop_available: twin?.quantity ?? 0, proposed: r2(Math.max(0, Math.min(need, twin?.quantity ?? 0))) });
       }
@@ -299,7 +376,7 @@ export async function handleLocal(method: string, path: string, body: Record<str
       const errors = [];
       for (const it of (body?.items as { part_id: string; quantity: number }[]) ?? []) {
         const van = await getPart(it.part_id);
-        const twin = d.parts.find((x) => !x.deleted_at && !x.vehicle_id && x.name === van.name && x.code === van.code);
+        const twin = findTwin(d.parts, van, null);
         if (!twin) {
           errors.push(`${van.name}: non presente in officina`);
           continue;

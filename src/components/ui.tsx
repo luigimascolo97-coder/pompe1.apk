@@ -624,7 +624,7 @@ const useStyles = makeStyles((colors: ThemeColors) => ({
   fabLabel: { fontSize: fontSizes.lg, fontWeight: "700" },
   chip: { height: 36, borderRadius: radius.pill, borderWidth: 1, paddingHorizontal: 16, alignItems: "center", justifyContent: "center" },
   chipLabel: { fontSize: fontSizes.base, fontWeight: "600" },
-  chipRow: { flexGrow: 0, height: 56 },
+  chipRow: { flexGrow: 0, flexShrink: 0, height: 56 },
   chipRowContent: { gap: spacing.sm, paddingHorizontal: spacing.lg, alignItems: "center", height: 56 },
   badge: { borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3, alignSelf: "flex-start" },
   badgeLabel: { fontSize: fontSizes.sm, fontWeight: "700" },

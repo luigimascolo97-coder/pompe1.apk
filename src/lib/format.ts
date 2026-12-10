@@ -96,6 +96,7 @@ export function initials(name: string): string {
 export const JOB_STATUS_LABELS: Record<string, string> = {
   da_fare: "Da fare",
   in_corso: "In corso",
+  in_sospeso: "In sospeso",
   collaudo: "Collaudo",
   completato: "Completato",
   consegnato: "Consegnato",
@@ -107,6 +108,7 @@ export const WORK_TYPE_LABELS: Record<string, string> = {
   iniettore_pompa: "Iniettore-pompa",
   turbo: "Turbo",
   manutenzione: "Manutenzione",
+  esterno: "Esterno (campo)",
   altro: "Altro",
 };
 

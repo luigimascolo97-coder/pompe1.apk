@@ -1,6 +1,9 @@
 // HTTP client: base URL da EXPO_PUBLIC_BACKEND_URL, token JWT nello storage sicuro.
 
 import { storage } from "@/src/utils/storage";
+import * as L from "@/src/local/warehouse";
+import { localEnabled } from "@/src/local/store";
+import * as O from "@/src/local/outbox";
 
 const API = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -21,17 +24,16 @@ export function setOnUnauthorized(fn: Unauthorized) {
 }
 
 export async function getToken(): Promise<string | null> {
-  return storage.secureGet(TOKEN_KEY, null);
+  // accesso con email (se fatto in passato) oppure la chiave fissa dell'app privata
+  return (await storage.secureGet(TOKEN_KEY, null)) ?? process.env.EXPO_PUBLIC_APP_ACCESS_KEY ?? null;
 }
 
 let currentUser: { name?: string; email?: string } | null = null;
 
 async function localFirst<T>(path: string, init: RequestInit): Promise<{ hit: boolean; value?: T }> {
-  const { localEnabled } = await import("@/src/local/store");
   if (!(await localEnabled())) return { hit: false };
   const method = (init.method ?? "GET").toUpperCase();
   const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
-  const L = await import("@/src/local/warehouse");
   try {
     // ricambi nei lavori: i lavori sono sul server, la giacenza sul telefono
     const jp = path.match(/^\/api\/jobs\/([^/]+)\/parts(?:\/([^/?]+))?$/);
@@ -67,29 +69,73 @@ async function localFirst<T>(path: string, init: RequestInit): Promise<{ hit: bo
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+// true se l'ultimo /api/auth/me è arrivato dalla copia del telefono (server non raggiungibile)
+export let servedFromCache = false;
+
+async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T> {
+  const method = (rawInit.method ?? "GET").toUpperCase();
+  const r = await O.resolveRequest(rawPath, rawInit.body ? String(rawInit.body) : undefined);
+  const path = r.path;
+  const init: RequestInit = { ...rawInit, body: r.bodyText };
+  const queueable = O.canQueue(method, path);
+  const bodyObj = () => (init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null);
+  // lavori e clienti: se c'è già una coda (o un id provvisorio) la modifica si accoda per non cambiare l'ordine
+  if (queueable && (await O.mustQueue(path, String(init.body ?? "")))) {
+    const value = await O.enqueue(method, path, bodyObj(), currentUser);
+    void O.flush().catch(() => {});
+    return value as T;
+  }
+  // prima di leggere, provo a inviare quello che aspetta
+  if (method === "GET" && (await O.hasPending())) await O.flush().catch(() => 0);
+  try {
+    return await requestNow<T>(path, init, method);
+  } catch (e) {
+    if (queueable && e instanceof ApiError && e.status === 0) return (await O.enqueue(method, path, bodyObj(), currentUser)) as T;
+    throw e;
+  }
+}
+
+async function requestNow<T>(path: string, init: RequestInit, method: string): Promise<T> {
   const local = await localFirst<T>(path, init);
   if (local.hit) return local.value as T;
-  const method = (init.method ?? "GET").toUpperCase();
   try {
     const value = await serverRequest<T>(path, init);
-    if (path === "/api/auth/me") currentUser = value as never;
+    if (path === "/api/auth/me") {
+      currentUser = value as never;
+      servedFromCache = false;
+    }
     // copia per l'uso senza rete (non le ricerche né la copia del magazzino)
-    if (method === "GET" && !/[?&]search=./.test(path) && !path.startsWith("/api/offline/") && !path.startsWith("/api/export/")) storage.setItem(`cache:${path}`, value as never).catch(() => {});
+    if (method === "GET" && !/[?&]search=./.test(path) && !path.startsWith("/api/offline/") && !path.startsWith("/api/export/")) {
+      storage.setItem(`cache:${path}`, value as never).catch(() => {});
+      O.rememberCache(path).catch(() => {});
+    }
     return value;
   } catch (e) {
     // senza rete: per le letture uso l'ultima copia salvata sul telefono
     if (method === "GET" && e instanceof ApiError && e.status === 0) {
       const cached = (await storage.getItem(`cache:${path}`, null as never)) as T | null;
-      if (cached !== null && cached !== undefined) return cached as T;
+      if (cached !== null && cached !== undefined) {
+        if (path === "/api/auth/me") {
+          servedFromCache = true;
+          currentUser = cached as never;
+        }
+        return cached as T;
+      }
+      // telefono nuovo senza server: liste vuote (e salvate, così le aggiunte fatte offline compaiono)
+      const empty = /^\/api\/(jobs|customers|invoices)(\?|$)/.test(path) ? [] : /^\/api\/expenses(\?|$)/.test(path) ? { items: [], total: 0, paid_total: 0 } : null;
+      if (empty) {
+        await storage.setItem(`cache:${path}`, empty as never);
+        await O.rememberCache(path);
+        return empty as T;
+      }
     }
     throw e;
   }
 }
 
-async function serverRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function serverRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!API) {
-    throw new ApiError("EXPO_PUBLIC_BACKEND_URL non configurata", 0);
+    throw new ApiError("Server non raggiungibile: uso i dati salvati sul telefono", 0);
   }
   const token = await getToken();
   const headers: Record<string, string> = {
@@ -128,30 +174,3 @@ export const api = {
   patch: <T>(path: string, json: unknown) => request<T>(path, { method: "PATCH", body: JSON.stringify(json) }),
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
-
-export interface LoginResponse {
-  access_token: string;
-  token_type: string;
-  expires_in: number;
-  user: import("@/src/lib/types").User;
-}
-
-export async function loginRequest(email: string, password: string): Promise<import("@/src/lib/types").User> {
-  const data = await request<LoginResponse>("/api/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password }),
-  });
-  await storage.secureSet(TOKEN_KEY, data.access_token);
-  currentUser = data.user;
-  return data.user;
-}
-
-// Accesso con Google: il backend scambia il session_id (una sola volta) e restituisce il token di sessione
-export async function googleSessionRequest(sessionId: string): Promise<import("@/src/lib/types").User> {
-  const data = await request<{ session_token: string; user: import("@/src/lib/types").User }>("/api/auth/session", {
-    method: "POST",
-    body: JSON.stringify({ session_id: sessionId }),
-  });
-  await storage.secureSet(TOKEN_KEY, data.session_token);
-  return data.user;
-}

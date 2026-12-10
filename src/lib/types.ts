@@ -14,6 +14,10 @@ export interface User {
 export interface Customer {
   id: string;
   name: string;
+  kind?: "privato" | "piva";
+  cf?: string;
+  sdi?: string;
+  pec?: string;
   company: string;
   phone: string;
   email: string;
@@ -24,7 +28,7 @@ export interface Customer {
   spent?: number;
 }
 
-export type JobStatus = "da_fare" | "in_corso" | "collaudo" | "completato" | "consegnato";
+export type JobStatus = "da_fare" | "in_corso" | "in_sospeso" | "collaudo" | "completato" | "consegnato";
 export type JobPriority = "normale" | "alta" | "urgente";
 export type WorkType = "pompa" | "iniettori" | "iniettore_pompa" | "turbo" | "manutenzione" | "altro";
 
@@ -197,6 +201,7 @@ export interface DashboardStats {
   ritiro_rifiuti?: { next_pickup: string; giorni: number; company: string } | null;
   scorte_basse: Array<Pick<Part, "id" | "name" | "code" | "category" | "quantity" | "min_stock">>;
   prossimi_lavori: Array<Job>;
+  lavori_sospesi?: Array<{ id: string; customer_name: string; customer_kind?: string; vehicle: string; description: string; notes: string; work_type: string; updated_at: string | null }>;
   scadenze: Array<{
     vehicle_id: string;
     vehicle_name: string;
@@ -221,4 +226,41 @@ export interface Supplier {
   low_count: number;
   primary?: boolean;
   expense_category?: string;
+}
+
+export interface SupplierInvoice {
+  id: string;
+  supplier: string;
+  number: string;
+  issue_date: string | null;
+  due_date: string | null;
+  taxable: number;
+  vat: number;
+  total: number;
+  paid: boolean;
+  paid_date: string | null;
+  notes: string;
+  status: "da_pagare" | "scaduta" | "pagata";
+  has_attachment: boolean;
+  attachment_name: string | null;
+}
+
+export interface LedgerMonth {
+  month: number;
+  attivo: number;
+  attivo_imponibile: number;
+  attivo_iva: number;
+  passivo: number;
+  passivo_imponibile: number;
+  passivo_iva: number;
+  saldo: number;
+  iva_saldo: number;
+}
+
+export interface LedgerSummary {
+  year: number;
+  months: LedgerMonth[];
+  totals: Omit<LedgerMonth, "month">;
+  da_pagare: number;
+  scadute: number;
 }
