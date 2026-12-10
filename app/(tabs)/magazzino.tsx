@@ -15,9 +15,31 @@ import { VoiceFab } from "@/src/components/voice-fab";
 import { usesNativeTabs } from "@/src/navigation";
 import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, IconButton, Input, LoadingView, MaterialCommunityIcons, MiniBar, SelectSheet } from "@/src/components/ui";
 import { PartPhotoButton } from "@/src/components/part-photo";
-import { usePrefs } from "@/src/lib/prefs";
+import { setPrefs, usePrefs } from "@/src/lib/prefs";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, useTheme } from "@/src/theme";
+
+type View_ = "full" | "compact" | "nophoto";
+type SearchField = "tutto" | "nome" | "codice" | "categoria" | "fornitore";
+const VIEWS: { value: View_; label: string; icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"] }[] = [
+  { value: "full", label: "Schede", icon: "view-agenda-outline" },
+  { value: "compact", label: "Compatta", icon: "view-list" },
+  { value: "nophoto", label: "Senza foto", icon: "image-off-outline" },
+];
+const SEARCH_FIELDS: { value: SearchField; label: string }[] = [
+  { value: "tutto", label: "Tutto" },
+  { value: "nome", label: "Nome" },
+  { value: "codice", label: "Codice" },
+  { value: "categoria", label: "Categoria" },
+  { value: "fornitore", label: "Fornitore" },
+];
+const SEARCH_PLACEHOLDER: Record<SearchField, string> = {
+  tutto: "Cerca nome, codice, fornitore…",
+  nome: "Cerca per nome prodotto…",
+  codice: "Cerca per codice articolo…",
+  categoria: "Cerca per categoria…",
+  fornitore: "Cerca per fornitore…",
+};
 
 const isLow = (p: Part, minStock: number) => p.quantity <= (p.min_stock > 0 ? p.min_stock : minStock);
 
@@ -50,11 +72,14 @@ function Magazzino() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
-  const { minStock } = usePrefs(); // soglia scelta in Impostazioni per i ricambi senza scorta minima propria
+  const { minStock, warehouseView: view } = usePrefs(); // soglia scelta in Impostazioni per i ricambi senza scorta minima propria
   const narrow = useWindowDimensions().width < 600; // telefono: ricerca a tutta larghezza, pulsanti sotto
 
   const [category, setCategory] = useState("tutti");
   const [search, setSearch] = useState("");
+  const [field, setField] = useState<SearchField>("tutto"); // dove cercare: nome, codice, categoria, fornitore
+  const [supplier, setSupplier] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [onlyLow, setOnlyLow] = useState(false);
   const [moving, setMoving] = useState<Part | null>(null);
   // "officina" oppure id del mezzo aziendale; ?w=furgone (da Home) apre il primo mezzo
@@ -104,22 +129,30 @@ function Magazzino() {
     onError: (e) => toast.show(e instanceof Error ? e.message : "Errore aggiornamento", "error"),
   });
 
+  const suppliers = useMemo(() => [...new Set((q.data ?? []).map((p) => p.supplier?.trim()).filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b)), [q.data]);
   const filtered = useMemo(() => {
     let list = q.data ?? [];
     if (category !== "tutti") list = list.filter((p) => p.category === category);
     if (onlyLow) list = list.filter((p) => isLow(p, minStock));
+    if (supplier) list = list.filter((p) => p.supplier?.trim() === supplier);
     const s = search.trim().toLowerCase();
     if (s) {
       const compact = s.replace(/[\s.\-/]/g, "");
       const codeOf = (c?: string) => (c ?? "").toLowerCase().replace(/[\s.\-/]/g, "");
-      list = list.filter(
-        (p) =>
-          [p.name, p.code, p.supplier, ...(p.alt_codes ?? []).map((c) => c.code)].some((f) => (f ?? "").toLowerCase().includes(s)) ||
-          (compact.length >= 3 && [p.code, ...(p.alt_codes ?? []).map((c) => c.code)].some((c) => codeOf(c).includes(compact))),
-      );
+      const codes = (p: Part) => [p.code, ...(p.alt_codes ?? []).map((c) => c.code)];
+      const has = (vals: (string | undefined)[]) => vals.some((f) => (f ?? "").toLowerCase().includes(s));
+      list = list.filter((p) => {
+        const byCode = has(codes(p)) || (compact.length >= 2 && codes(p).some((c) => codeOf(c).includes(compact)));
+        if (field === "nome") return has([p.name]);
+        if (field === "codice") return byCode;
+        if (field === "categoria") return has([CATEGORY_LABELS[p.category] ?? p.category]);
+        if (field === "fornitore") return has([p.supplier]);
+        return has([p.name, p.supplier, CATEGORY_LABELS[p.category]]) || byCode;
+      });
     }
     return list;
-  }, [q.data, category, onlyLow, search, minStock]);
+  }, [q.data, category, onlyLow, search, minStock, field, supplier]);
+  const activeFilters = (field !== "tutto" ? 1 : 0) + (supplier ? 1 : 0);
 
   const lowCount = (q.data ?? []).filter((p) => isLow(p, minStock)).length;
   const totalValue = (q.data ?? []).reduce((acc, p) => acc + (p.purchase_price ?? 0) * (p.quantity ?? 0), 0);
@@ -139,16 +172,16 @@ function Magazzino() {
               <SegmentButton label="Furgone" icon="van-utility" selected={false} onPress={() => router.push("/flotta")} testID="magazzino-switch-furgone" />
             ) : (
               vehicles.map((v) => (
-                <SegmentButton key={v.id} label={vehicles.length === 1 ? "Furgone" : v.name} icon="van-utility" selected={warehouse === v.id} onPress={() => setWarehouse(v.id)} testID={`magazzino-switch-${v.id}`} />
+                <SegmentButton key={v.id} label={vehicles.length === 1 ? "Furgone" : v.name} icon="van-utility" selected={warehouse === v.id} onPress={() => { setWarehouse(v.id); setSupplier(null); }} testID={`magazzino-switch-${v.id}`} />
               ))
             )}
-            <SegmentButton label="Officina" icon="garage" selected={!isVan} onPress={() => setWarehouse("officina")} testID="magazzino-switch-officina" />
+            <SegmentButton label="Officina" icon="garage" selected={!isVan} onPress={() => { setWarehouse("officina"); setSupplier(null); }} testID="magazzino-switch-officina" />
           </View>
           <View style={[styles.searchRow, narrow && { flexWrap: "wrap" }]}>
             <View style={narrow ? { width: "100%" } : { flex: 1 }}>
               <Input
                 testID="magazzino-search-input"
-                placeholder="Cerca nome, codice, fornitore…"
+                placeholder={SEARCH_PLACEHOLDER[field]}
                 value={search}
                 onChangeText={setSearch}
                 returnKeyType="search"
@@ -162,6 +195,39 @@ function Magazzino() {
             )}
             <QuickButton icon="dots-horizontal" label="Altro" onPress={() => setToolsOpen(true)} testID="magazzino-tools-button" grow={narrow} />
           </View>
+          <View style={styles.toolRow}>
+            <QuickButton icon="filter-variant" label={activeFilters ? `Filtri (${activeFilters})` : "Filtri"} highlight={filtersOpen || activeFilters > 0} onPress={() => setFiltersOpen((v) => !v)} testID="magazzino-filters-button" grow />
+            <View style={styles.viewSeg} testID="magazzino-view-switch">
+              {VIEWS.map((v) => (
+                <Pressable key={v.value} onPress={() => void setPrefs({ warehouseView: v.value })} style={[styles.viewBtn, view === v.value && { backgroundColor: colors.brandPrimary }]} testID={`magazzino-view-${v.value}`} accessibilityLabel={v.label} accessibilityState={{ selected: view === v.value }}>
+                  <MaterialCommunityIcons name={v.icon} size={20} color={view === v.value ? colors.onBrandPrimary : colors.onSurface} />
+                  {narrow ? null : <Text style={[styles.quickText, { color: view === v.value ? colors.onBrandPrimary : colors.onSurface }]}>{v.label}</Text>}
+                </Pressable>
+              ))}
+            </View>
+          </View>
+          {filtersOpen ? (
+            <View style={styles.filterBox} testID="magazzino-filter-bar">
+              <Text style={styles.filterLabel}>Cerca in</Text>
+              <ChipRow testID="magazzino-field-chips">
+                {SEARCH_FIELDS.map((f) => (
+                  <Chip key={f.value} label={f.label} selected={field === f.value} onPress={() => setField(f.value)} testID={`magazzino-field-${f.value}`} />
+                ))}
+              </ChipRow>
+              {suppliers.length ? (
+                <>
+                  <Text style={styles.filterLabel}>Fornitore</Text>
+                  <ChipRow testID="magazzino-supplier-chips">
+                    <Chip label="Tutti" selected={!supplier} onPress={() => setSupplier(null)} testID="magazzino-supplier-all" />
+                    {suppliers.map((sp) => (
+                      <Chip key={sp} label={sp} selected={supplier === sp} onPress={() => setSupplier(supplier === sp ? null : sp)} testID={`magazzino-supplier-${sp}`} />
+                    ))}
+                  </ChipRow>
+                </>
+              ) : null}
+              {activeFilters ? <Pressable onPress={() => { setField("tutto"); setSupplier(null); }} style={styles.resetBtn} testID="magazzino-filters-reset" accessibilityRole="button"><Text style={[styles.link, { color: colors.brandPrimary }]}>Azzera filtri</Text></Pressable> : null}
+            </View>
+          ) : null}
         </View>
         <ChipRow testID="magazzino-filter-chips">
           {CATEGORIES.map((c) => (
@@ -178,10 +244,11 @@ function Magazzino() {
           <FlatList
             data={filtered}
             keyExtractor={(item) => item.id}
-            contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: 170 + bottomChrome }}
+            contentContainerStyle={{ padding: spacing.lg, gap: view === "compact" ? spacing.xs : spacing.md, paddingBottom: 170 + bottomChrome }}
             refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor={colors.brandPrimary} />}
             renderItem={({ item }) => (
               <PartCard
+                view={view}
                 part={item}
                 onPress={() => router.push(`/ricambio/${item.id}`)}
                 onRestock={() => restock.mutate({ id: item.id, delta: 1 })}
@@ -194,7 +261,7 @@ function Magazzino() {
                 icon="package-variant-closed"
                 title={isVan ? "Furgone vuoto" : "Nessun ricambio trovato in magazzino"}
                 message={
-                  search || onlyLow || category !== "tutti"
+                  search || onlyLow || category !== "tutti" || supplier
                     ? "Nessun risultato per i filtri attivi"
                     : isVan
                       ? "Aggiungi merce qui, oppure dal magazzino Officina tocca ⇄ per caricarla sul furgone"
@@ -206,13 +273,13 @@ function Magazzino() {
           />
         )}
 
-        <FAB
+        {filtersOpen ? null : <FAB
           label={isVan ? "Aggiungi al furgone" : "Aggiungi ricambio"}
           icon="plus"
           onPress={() => router.push(isVan ? `/ricambio/nuova?vehicle=${warehouse}` : "/ricambio/nuova")}
           bottom={bottomChrome + 16}
           testID="nuovo-ricambio-fab"
-        />
+        />}
         <TransferSheet part={moving} onClose={() => setMoving(null)} />
         <SelectSheet
           visible={toolsOpen}
@@ -224,7 +291,7 @@ function Magazzino() {
           testID="magazzino-tools"
         />
 
-        <VoiceFab bottom={bottomChrome + 16} />
+        {filtersOpen ? null : <VoiceFab bottom={bottomChrome + 16} />}
       </View>
     </Protected>
   );
@@ -256,7 +323,7 @@ function QuickButton({ icon, label, onPress, testID, highlight, grow }: { icon: 
   );
 }
 
-function PartCard({ part, onPress, onRestock, onUse, onMove }: { part: Part; onPress: () => void; onRestock: () => void; onUse: () => void; onMove: () => void }) {
+function PartCard({ part, view, onPress, onRestock, onUse, onMove }: { part: Part; view: View_; onPress: () => void; onRestock: () => void; onUse: () => void; onMove: () => void }) {
   const styles = useStyles();
   const { colors } = useTheme();
   const { minStock } = usePrefs();
@@ -264,10 +331,29 @@ function PartCard({ part, onPress, onRestock, onUse, onMove }: { part: Part; onP
   const effMin = part.min_stock > 0 ? part.min_stock : minStock;
   const ratio = effMin > 0 ? part.quantity / Math.max(effMin * 2, part.quantity, 1) : part.quantity > 0 ? 1 : 0;
   const tone = low ? (part.quantity <= 0 ? "error" : "warning") : "success";
+  if (view === "compact") {
+    // lista compatta: una riga per articolo, foto piccola e quantità a portata di pollice
+    return (
+      <View style={styles.compact} testID={`part-card-${part.id}`}>
+        <PartPhotoButton part={part} />
+        <Pressable onPress={onPress} style={{ flex: 1 }} testID={`part-edit-${part.id}`}>
+          <Text style={styles.compactName} numberOfLines={1}>{part.name}</Text>
+          <Text style={styles.sub} numberOfLines={1}>
+            {part.code ? `${part.code} · ` : ""}
+            {part.sale_price > 0 ? eur(part.sale_price) : "—"}
+            {low ? (part.quantity <= 0 ? " · ESAURITO" : " · SOTTO SCORTA") : ""}
+          </Text>
+        </Pressable>
+        <IconButton icon="minus-circle" onPress={onUse} testID={`part-use-${part.id}`} />
+        <Text style={[styles.compactQty, { color: low ? colors.error : colors.onSurface }]} testID={`part-qty-${part.id}`}>{part.quantity}</Text>
+        <IconButton icon="plus-circle" onPress={onRestock} testID={`part-restock-${part.id}`} tone="brand" />
+      </View>
+    );
+  }
   return (
     <View style={styles.card} testID={`part-card-${part.id}`}>
       <View style={styles.rowTop}>
-        <PartPhotoButton part={part} size="lg" />
+        {view === "nophoto" ? null : <PartPhotoButton part={part} size="lg" />}
         <View style={{ flex: 1 }}>
           <View style={styles.titleRow}>
             <Text style={styles.name}>{part.name}</Text>
@@ -328,4 +414,15 @@ const useStyles = makeStyles((colors) => ({
   minLabel: { color: colors.muted, fontSize: fontSizes.sm },
   price: { color: colors.onSurfaceSecondary, fontFamily: fonts.displayBold, fontSize: fontSizes.lg },
   actions: { flexDirection: "row", gap: spacing.xs },
+  toolRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  viewSeg: { flexDirection: "row", gap: 4, padding: 3, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  viewBtn: { minHeight: 44, minWidth: 48, paddingHorizontal: spacing.sm, borderRadius: 11, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  filterBox: { gap: spacing.sm, padding: spacing.md, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  filterLabel: { color: colors.onSurface, fontSize: fontSizes.sm, fontWeight: "700" },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  link: { fontSize: fontSizes.sm, fontWeight: "700" },
+  resetBtn: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start", paddingHorizontal: spacing.xs },
+  compact: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  compactName: { color: colors.onSurface, fontSize: fontSizes.base, fontWeight: "700" },
+  compactQty: { minWidth: 32, textAlign: "center", fontFamily: fonts.displayBold, fontSize: 22 },
 }));
