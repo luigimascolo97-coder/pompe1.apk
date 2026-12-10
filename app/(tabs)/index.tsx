@@ -88,11 +88,6 @@ function Dashboard() {
           {/* Il furgone */}
           <SyncBanner auto />
           <EveningReminder sospesi={sospesi.length} cashDue={cashBadge} />
-          {q.isError ? (
-            <Text style={styles.itemSub} testID="home-offline-note">
-              Server non raggiungibile: lavori, clienti, fatture e spese si salvano sul telefono e partono quando torna la rete.
-            </Text>
-          ) : null}
           <Pressable onPress={openVan} testID="home-furgone-card" style={({ pressed }) => [styles.hero, { backgroundColor: colors.brandPrimary }, pressed && { opacity: 0.85 }]}>
             <MaterialCommunityIcons name="van-utility" size={40} color={colors.onBrandPrimary} />
             <View style={{ flex: 1 }}>

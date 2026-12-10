@@ -131,7 +131,7 @@ function Magazzino() {
           <View style={styles.titleLine}>
             <Text style={styles.screenTitle}>Magazzino</Text>
             <Text style={styles.count} numberOfLines={1} testID="magazzino-subtitle">
-              {q.data?.length ?? 0} articoli · {eur(totalValue)}
+              {q.data?.length ?? 0} {q.data?.length === 1 ? "articolo" : "articoli"} · {eur(totalValue)}
             </Text>
           </View>
           <View style={styles.segment} testID="magazzino-switch">

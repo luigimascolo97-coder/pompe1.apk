@@ -15,6 +15,7 @@ import { SettingsSection } from "@/src/components/settings-section";
 import { LaborListManager } from "@/src/components/labor-list-manager";
 import { ArchiveStatus } from "@/src/components/archive-status";
 import { MessageTemplateEditor } from "@/src/components/message-template";
+import { GeminiSettings } from "@/src/components/gemini-settings";
 import { setPrefs, usePrefs, type Prefs } from "@/src/lib/prefs";
 
 const THEME_LABELS: Record<Prefs["theme"], string> = { dark: "Scuro", light: "Chiaro", system: "Automatico" };
@@ -120,6 +121,10 @@ function Impostazioni() {
         ) : null}
         <Text style={styles.secLabel}>Modello messaggio / riepilogo cliente</Text>
         <MessageTemplateEditor />
+      </SettingsSection>
+
+      <SettingsSection title="Diesel AI" sub={prefs.geminiKey || process.env.EXPO_PUBLIC_GEMINI_API_KEY ? "Google Gemini · chiave inserita" : "Google Gemini · manca la chiave"} icon="robot-outline" testID="sec-ai">
+        <GeminiSettings />
       </SettingsSection>
 
       <SettingsSection title="Dati e diagnostica" sub="Backup con foto · esportazioni · stato archivio" icon="database-outline" testID="sec-dati">

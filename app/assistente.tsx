@@ -22,6 +22,7 @@ import { api, getToken } from "@/src/lib/api";
 import type { VoiceAction, VoiceInterpretation } from "@/src/lib/types";
 import { safeBack } from "@/src/navigation";
 import { uploadForm } from "@/src/utils/upload";
+import { transcribeAudio } from "@/src/lib/gemini";
 import { micErrorMessage, webMicPermission, WebRecorder, type WebRecording } from "@/src/lib/web-recorder";
 import { Badge, Button, Card, Header, Input, MaterialCommunityIcons, Screen } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
@@ -274,13 +275,8 @@ function Assistente() {
         }
       }
       setPhase("thinking");
-      const token = await getToken();
-      const res = await uploadForm(`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/voice/transcribe`, {
-        files: { audio: { uri, name, mimeType } },
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
-      if (!res.ok) throw new Error("Trascrizione non riuscita, riprova");
-      const body = (await res.json()) as { text: string; reason?: string };
+      // voce -> testo con Google Gemini (URL completo, niente server dell'officina)
+      const body: { text: string; reason?: string } = { text: await transcribeAudio(uri, name, mimeType) };
       if (myTurn !== turn.current) return;
       if (!body.text) {
         const quiet = webRec && ((webRec.metered && webRec.peakDb < SILENT_DB) || (body.reason === "too_short" && webRec.durationMs >= 1500));

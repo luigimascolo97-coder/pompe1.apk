@@ -1,4 +1,4 @@
-// Diesel AI (ChatGPT): conversazioni con cronologia, memoria permanente, ricerca online, foto di codici errore e guasti.
+// Diesel AI (Google Gemini, diretto dal telefono): conversazioni salvate sul telefono, memoria permanente, foto di codici errore e guasti.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
@@ -10,11 +10,12 @@ import { ActivityIndicator, FlatList, Linking, Modal, Platform, Pressable, Text,
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, getToken } from "@/src/lib/api";
+import { api } from "@/src/lib/api";
 import { Protected } from "@/src/lib/auth";
 import { storage } from "@/src/utils/storage";
 import { usesNativeTabs } from "@/src/navigation";
 import { streamAiChat, type AiMessage } from "@/src/lib/ai-stream";
+import { createThread, deleteMemory, deleteThread, getMessages, listMemory, listThreads } from "@/src/lib/gemini";
 import { useDictation } from "@/src/lib/use-dictation";
 import { AiMarkdown } from "@/src/components/ai-markdown";
 import { Button, ConfirmDialog, Header, IconButton, MaterialCommunityIcons } from "@/src/components/ui";
@@ -36,7 +37,7 @@ type Shown = AiMessage & { pending?: boolean; localImage?: string };
 const SUGGESTIONS = [
   { icon: "weather-sunny", text: "Buongiorno, cosa c'è da fare oggi?" },
   { icon: "car-wrench", text: "Deciframi un codice errore della centralina: " },
-  { icon: "magnify", text: "Cerca online prezzo e compatibilità del codice " },
+  { icon: "camera-outline", text: "Ti mando la foto della targhetta: dimmi cosa è " },
   { icon: "engine-outline", text: "Diagnosi: la pompa d'iniezione ha questo sintomo: " },
   { icon: "chart-line", text: "Dammi 3 consigli per far rendere di più l'officina questo mese" },
 ];
@@ -80,7 +81,6 @@ function AiTab() {
   const [status, setStatus] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Thread | null>(null);
   const abort = useRef<AbortController | null>(null);
   const [voiceOn, setVoiceOn] = useState(false);
@@ -134,12 +134,8 @@ function AiTab() {
     Speech.speak(speakable(t), { language: "it-IT", rate: 1.02, onDone: after, onStopped: () => setSpeaking(false), onError: () => setSpeaking(false) });
   };
 
-  const threadsQ = useQuery({ queryKey: ["ai-threads"], queryFn: () => api.get<Thread[]>("/api/ai/threads") });
-  const memoryQ = useQuery({ queryKey: ["ai-memory"], queryFn: () => api.get<Memory[]>("/api/ai/memory"), enabled: memoryOpen });
-
-  useEffect(() => {
-    getToken().then(setToken);
-  }, []);
+  const threadsQ = useQuery({ queryKey: ["ai-threads"], queryFn: () => listThreads() as Promise<Thread[]> });
+  const memoryQ = useQuery({ queryKey: ["ai-memory"], queryFn: () => listMemory() as Promise<Memory[]>, enabled: memoryOpen });
 
   const openThread = useCallback(async (id: string) => {
     abort.current?.abort();
@@ -148,7 +144,8 @@ function AiTab() {
     setThreadId(id);
     setHistoryOpen(false);
     try {
-      setMsgs(await api.get<AiMessage[]>(`/api/ai/threads/${id}/messages`));
+      if (!(await listThreads()).some((t) => t.id === id)) throw new Error("conversazione non trovata");
+      setMsgs(await getMessages(id));
       await storage.setItem(LAST_THREAD, id);
     } catch {
       setThreadId(null);
@@ -174,7 +171,7 @@ function AiTab() {
   };
 
   const delThread = useMutation({
-    mutationFn: (id: string) => api.delete(`/api/ai/threads/${id}`),
+    mutationFn: (id: string) => deleteThread(id),
     onSuccess: (_d, id) => {
       queryClient.invalidateQueries({ queryKey: ["ai-threads"] });
       if (id === threadId) newThread();
@@ -182,7 +179,7 @@ function AiTab() {
     },
   });
   const delMemory = useMutation({
-    mutationFn: (id: string) => api.delete(`/api/ai/memory/${id}`),
+    mutationFn: (id: string) => deleteMemory(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ai-memory"] }),
   });
 
@@ -212,7 +209,7 @@ function AiTab() {
     setStatus(null);
     try {
       if (!tid) {
-        const t = await api.post<Thread>("/api/ai/threads", {});
+        const t = await createThread();
         tid = t.id;
         setThreadId(t.id);
         await storage.setItem(LAST_THREAD, t.id);
@@ -242,7 +239,7 @@ function AiTab() {
           } else if (e.type === "done") {
             setMsgs((m) => [
               ...m.slice(0, -2).map((x) => (e.message.actions_status === "pending" && x.actions_status === "pending" ? { ...x, actions_status: "cancelled" as const } : x)),
-              { ...e.user, localImage: m[m.length - 2]?.localImage },
+              { ...e.user, localImage: e.user.image ?? m[m.length - 2]?.localImage },
               e.message,
             ]);
             if (e.message.tools.some((t) => t.tool === "ricorda")) queryClient.invalidateQueries({ queryKey: ["ai-memory"] });
@@ -269,7 +266,7 @@ function AiTab() {
     try {
       const r = await api.post<{ status: "done" | "cancelled"; results: { id: string; ok: boolean; message: string }[] }>(`/api/ai/messages/${mid}/actions`, { confirm });
       setMsgs((m) => m.map((x) => (x.id === mid ? { ...x, actions_status: r.status, action_results: r.results } : x)));
-      if (threadId) setMsgs(await api.get<AiMessage[]>(`/api/ai/threads/${threadId}/messages`));
+      if (threadId) setMsgs(await getMessages(threadId));
       if (confirm) queryClient.invalidateQueries();
       const okN = r.results.filter((x) => x.ok).length;
       const msg = confirm ? `Fatto: ${okN} su ${r.results.length} operazioni eseguite` : "Operazioni annullate";
@@ -308,7 +305,6 @@ function AiTab() {
   }, [voice, router]);
 
   const currentTitle = threadsQ.data?.find((t) => t.id === threadId)?.title;
-  const imgUrl = (id: string) => `${process.env.EXPO_PUBLIC_BACKEND_URL}/api/ai/messages/${id}/image?token=${encodeURIComponent(token ?? "")}`;
 
   const renderItem = ({ item }: { item: Shown }) => {
     const mine = item.role === "user";
@@ -321,8 +317,8 @@ function AiTab() {
           </View>
         ) : null}
         <View style={[styles.bubble, mine ? { backgroundColor: colors.brandPrimary, borderBottomRightRadius: 4 } : { backgroundColor: colors.surfaceSecondary, borderColor: colors.border, borderWidth: 1, borderBottomLeftRadius: 4 }]}>
-          {item.localImage || (item.has_image && token && !item.id.startsWith("u-")) ? (
-            <Image source={{ uri: item.localImage ?? imgUrl(item.id) }} style={styles.photo} contentFit="contain" />
+          {item.localImage || item.image ? (
+            <Image source={{ uri: item.localImage ?? item.image }} style={styles.photo} contentFit="contain" />
           ) : null}
           {thinking ? (
             <View style={styles.thinking} testID="ai-thinking">
@@ -386,7 +382,7 @@ function AiTab() {
     <View style={[styles.screen, { backgroundColor: colors.surface }]} testID="ai-screen">
       <Header
         title="Diesel AI"
-        subtitle={currentTitle && threadId ? currentTitle.slice(0, 32) + (currentTitle.length > 32 ? "…" : "") : "ChatGPT · ricorda e cerca online"}
+        subtitle={currentTitle && threadId ? currentTitle.slice(0, 32) + (currentTitle.length > 32 ? "…" : "") : "Google Gemini · ricorda e guarda le foto"}
         right={
           <View style={{ flexDirection: "row" }}>
             <IconButton icon={voiceOn ? "volume-high" : "volume-off"} tone={voiceOn ? "brand" : undefined} onPress={toggleVoice} testID="ai-voice-toggle" />
@@ -413,7 +409,7 @@ function AiTab() {
             </View>
             <Text style={styles.heroTitle}>Ciao, sono Diesel AI</Text>
             <Text style={styles.heroSub}>
-              Conosco lavori, magazzino e scadenze dell&apos;officina, cerco ricambi e prezzi online, decifro i codici errore (anche da foto dello strumento di diagnosi) e ricordo quello che mi insegni.
+              Funziono con Google Gemini: decifro i codici errore (anche da foto dello strumento di diagnosi), ti aiuto nella diagnosi di pompe e iniettori e ricordo quello che mi insegni (scrivi &quot;ricorda che…&quot;). Serve internet e la chiave Gemini in Impostazioni.
             </Text>
             <View style={{ gap: spacing.sm, alignSelf: "stretch" }}>
               {SUGGESTIONS.map((s, i) => (
