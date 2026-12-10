@@ -11,12 +11,14 @@ export interface Prefs {
   reminderOn: boolean;
   reminderTime: string; // "HH:MM"
   msgTemplate: string;
+  geminiKey: string; // chiave Google Gemini per Diesel AI (resta sul telefono)
+  geminiModel: string;
 }
 
 export const DEFAULT_TEMPLATE =
   "{officina}\nRiepilogo lavoro per {cliente}\nMezzo: {mezzo}\n{lavoro}\nTotale: {importo}\n\nPagamento con bonifico: IBAN {iban}\nGrazie!";
 
-const DEFAULTS: Prefs = { theme: "dark", uiSize: "standard", minStock: 0, reminderOn: false, reminderTime: "19:00", msgTemplate: DEFAULT_TEMPLATE };
+const DEFAULTS: Prefs = { theme: "dark", uiSize: "standard", minStock: 0, reminderOn: false, reminderTime: "19:00", msgTemplate: DEFAULT_TEMPLATE, geminiKey: "", geminiModel: "" };
 const KEY = "app_prefs_v1";
 let state: Prefs = DEFAULTS;
 const listeners = new Set<() => void>();

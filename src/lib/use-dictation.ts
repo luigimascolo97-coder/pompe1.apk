@@ -11,9 +11,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
-import { getToken } from "@/src/lib/api";
+import { transcribeAudio } from "@/src/lib/gemini";
 import { micErrorMessage, WebRecorder } from "@/src/lib/web-recorder";
-import { uploadForm } from "@/src/utils/upload";
 
 const IS_WEB = Platform.OS === "web";
 const SILENCE_MS = 1600;
@@ -71,19 +70,13 @@ export function useDictation(onText: (text: string) => void) {
         return;
       }
       setPhase("transcribing");
-      const token = await getToken();
-      const res = await uploadForm(`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/voice/transcribe`, {
-        files: { audio: { uri, name, mimeType } },
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
-      if (!res.ok) throw new Error("Trascrizione non riuscita, riprova");
-      const body = (await res.json()) as { text: string };
+      const said = await transcribeAudio(uri, name, mimeType); // Gemini, URL completo https://
       setPhase("idle");
-      if (!body.text) {
+      if (!said) {
         setError("Non ho capito: riprova parlando vicino al telefono.");
         return;
       }
-      textCb.current(body.text);
+      textCb.current(said);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Errore registrazione");
       setPhase("idle");

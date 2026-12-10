@@ -24,7 +24,7 @@ export function useLogoUrl(settings: Settings | undefined): string | null {
   useEffect(() => {
     getToken().then(setToken);
   }, []);
-  if (!settings?.has_logo || !token) return null;
+  if (!settings?.has_logo || !token || !process.env.EXPO_PUBLIC_BACKEND_URL) return null;
   return `${process.env.EXPO_PUBLIC_BACKEND_URL}/api/settings/logo?token=${encodeURIComponent(token)}&v=${settings.logo_version ?? ""}`;
 }
 

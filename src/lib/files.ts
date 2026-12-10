@@ -5,6 +5,7 @@ import { Linking } from "react-native";
 import { getToken } from "@/src/lib/api";
 
 export async function openAuthedFile(path: string): Promise<void> {
+  if (!process.env.EXPO_PUBLIC_BACKEND_URL) throw new Error("File sul server dell'officina: non disponibile in modalità solo telefono");
   const token = await getToken();
   await Linking.openURL(`${process.env.EXPO_PUBLIC_BACKEND_URL}${path}?token=${encodeURIComponent(token ?? "")}`);
 }

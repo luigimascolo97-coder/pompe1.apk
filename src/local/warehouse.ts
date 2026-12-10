@@ -139,6 +139,12 @@ function cleanAlt(list: unknown, main: string) {
   return out.slice(0, 15);
 }
 
+// furgoni salvati sul telefono (per aprire il magazzino senza server)
+export async function localVans() {
+  const d = await db();
+  return d.vans.map((v) => ({ id: v.id, name: v.name, plate: v.plate ?? "", kind: "furgone", km: null, renewals: [] }));
+}
+
 // restituisce undefined se l'endpoint non è del magazzino (va al server)
 export async function handleLocal(method: string, path: string, body: Record<string, unknown> | null, user: User): Promise<unknown> {
   const [p, qs] = path.split("?");

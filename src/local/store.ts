@@ -40,7 +40,8 @@ export const newId = () => Array.from({ length: 24 }, () => "0123456789abcdef"[M
 export const nowIso = () => new Date().toISOString();
 
 export async function localEnabled(): Promise<boolean> {
-  if (enabled === null) enabled = !!(await storage.getItem<boolean>(FLAG, false));
+  // attivo di serie: il magazzino vive sul telefono anche senza server
+  if (enabled === null) enabled = (await storage.getItem<boolean>(FLAG, true)) !== false;
   return enabled;
 }
 

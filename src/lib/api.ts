@@ -128,6 +128,8 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
         await O.rememberCache(path);
         return empty as T;
       }
+      // mezzi: i furgoni del magazzino sul telefono
+      if (path === "/api/vehicles") return (await L.localVans()) as T;
     }
     throw e;
   }

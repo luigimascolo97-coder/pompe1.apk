@@ -23,7 +23,8 @@ export async function autoLocalWarehouse(): Promise<void> {
     await replaceAll(snap);
     await setLocalEnabled(true);
   } catch {
-    // senza rete: riprovo alla prossima apertura
+    // senza rete: il magazzino resta sul telefono (vuoto o importato da file); riprovo la copia alla prossima apertura
+    await setLocalEnabled(true);
   } finally {
     autoRunning = false;
   }

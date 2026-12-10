@@ -9,6 +9,7 @@ import { Platform, Text, View } from "react-native";
 import { api, ApiError } from "@/src/lib/api";
 import { storage } from "@/src/utils/storage";
 import { exportPhotoFiles, importPhotoFiles, PHOTO_KEYS, resetPhotoCache } from "@/src/local/photos";
+import { restoreServerDumpLocally } from "@/src/local/restore";
 import { Button, Card, Input, MaterialCommunityIcons } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fontSizes, useTheme } from "@/src/theme";
@@ -120,16 +121,27 @@ export function DataTransfer() {
     if (!file) return;
     setBusy("import");
     try {
-      if (file.server) await api.post("/api/backup/import", { confirm: word, data: file.server });
+      let note = "";
+      if (file.server) {
+        try {
+          await api.post("/api/backup/import", { confirm: word, data: file.server });
+          // dopo il ripristino sul server il magazzino del telefono si ricopia da lì alla prossima apertura
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 0)) throw e;
+          // senza rete o senza server: tutto nella memoria del telefono
+          const n = await restoreServerDumpLocally(file.server);
+          note = ` (sul telefono: ${n.ricambi} ricambi, ${n.clienti} clienti, ${n.lavori} lavori)`;
+        }
+      }
       const local = { ...file.local };
       mapRefs(local, await importPhotoFiles(file.photo_files ?? {})); // foto nella cartella permanente di questo telefono
       for (const [k, v] of Object.entries(local)) await storage.setItem(k, v as never);
       resetPhotoCache();
       setFile(null);
-      toast.show("Dati importati: chiudi e riapri l'app per vederli tutti");
+      toast.show(`Dati importati${note}: chiudi e riapri l'app per vederli tutti`);
       if (Platform.OS === "web") setTimeout(() => window.location.reload(), 1500);
     } catch (e) {
-      toast.show(e instanceof ApiError && e.status === 0 ? "Serve la rete per importare i dati dell'officina" : e instanceof Error ? e.message : "Importazione non riuscita", "error");
+      toast.show(e instanceof Error ? e.message : "Importazione non riuscita", "error");
     } finally {
       setBusy(null);
     }
@@ -150,7 +162,7 @@ export function DataTransfer() {
       {file ? (
         <View style={{ gap: spacing.sm }} testID="transfer-confirm">
           <Text style={[styles.sub, { color: colors.error }]}>
-            File del {new Date(file.created_at).toLocaleString("it-IT")}: {count} record dell&apos;officina, {Object.keys(file.photo_files ?? {}).length} foto. I dati attuali verranno SOSTITUITI (prima salvo un backup di sicurezza). Scrivi RIPRISTINA per confermare.
+            File del {new Date(file.created_at).toLocaleString("it-IT")}: {count} record dell&apos;officina, {Object.keys(file.photo_files ?? {}).length} foto. I dati attuali verranno SOSTITUITI (con rete salvo prima un backup di sicurezza sul server; senza rete i dati vanno solo su questo telefono). Scrivi RIPRISTINA per confermare.
           </Text>
           <Input value={word} onChangeText={setWord} autoCapitalize="characters" placeholder="RIPRISTINA" testID="transfer-word" />
           <View style={styles.row}>
