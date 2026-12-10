@@ -10,6 +10,7 @@ import { Protected } from "@/src/lib/auth";
 import { api } from "@/src/lib/api";
 import { safeBack } from "@/src/navigation";
 import { Badge, Button, Card, Header, Input, LoadingView, MaterialCommunityIcons, Screen, SectionTitle } from "@/src/components/ui";
+import { DataTransfer } from "@/src/components/data-transfer";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -58,7 +59,7 @@ function BackupScreen() {
 
   return (
     <Screen testID="backup-screen">
-      <Header title="Backup" subtitle="Automatico ogni giorno sul cloud dell'app" onBack={() => safeBack(router)} />
+      <Header title="Backup e Trasferimento Dati" subtitle="Backup giornaliero sul cloud e file da passare su un altro dispositivo" onBack={() => safeBack(router)} />
       {q.isLoading ? <LoadingView /> : (
         <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + 40 }}>
           <Card style={{ gap: spacing.sm, borderColor: stale ? colors.error : colors.success }} testID="backup-last">
@@ -69,6 +70,7 @@ function BackupScreen() {
             {last?.counts ? <Text style={styles.sub}>{Object.values(last.counts).reduce((a, b) => a + b, 0)} record salvati · {Math.round(last.size / 1024)} KB</Text> : null}
             <Button label="Fai un backup adesso" icon="cloud-upload-outline" onPress={() => run.mutate()} loading={run.isPending} testID="backup-run" />
           </Card>
+          <DataTransfer />
           <SectionTitle>Storico backup</SectionTitle>
           {(q.data?.items ?? []).map((b) => (
             <Card key={b.id} style={styles.row} testID={`backup-${b.id}`}>

@@ -15,6 +15,7 @@ import type { Supplier } from "@/src/lib/types";
 import { uploadForm } from "@/src/utils/upload";
 import { safeBack } from "@/src/navigation";
 import { PhotoSource, type PickedFile } from "@/src/components/photo-source";
+import { OnlinePrices } from "@/src/components/online-prices";
 import { Badge, Button, Card, Chip, ConfirmDialog, Header, IconButton, Input, MaterialCommunityIcons, Screen, SelectSheet } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
@@ -141,6 +142,7 @@ function Listino() {
 
         {!data ? (
           <>
+            <OnlinePrices />
             <Card style={{ gap: spacing.sm }}>
               <MaterialCommunityIcons name="file-table-outline" size={32} color={colors.brandPrimary} />
               <Text style={styles.name}>Carica il listino in PDF o fotografalo</Text>

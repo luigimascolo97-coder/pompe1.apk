@@ -24,9 +24,14 @@ import {
 } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, useTheme } from "@/src/theme";
+import { fiscalLine, KindBadge, KindPicker, type CustomerKind } from "@/src/components/customer-kind";
 
 interface CustomerFormState {
   name: string;
+  kind: CustomerKind;
+  cf: string;
+  sdi: string;
+  pec: string;
   company: string;
   phone: string;
   email: string;
@@ -35,7 +40,7 @@ interface CustomerFormState {
   notes: string;
 }
 
-const emptyForm = (): CustomerFormState => ({ name: "", company: "", phone: "", email: "", piva: "", address: "", notes: "" });
+const emptyForm = (): CustomerFormState => ({ name: "", kind: "privato", cf: "", sdi: "", pec: "", company: "", phone: "", email: "", piva: "", address: "", notes: "" });
 
 export default function ClienteRoute() {
   return (
@@ -69,7 +74,7 @@ function ClienteScreen() {
 
   useEffect(() => {
     if (customer) {
-      setForm({ name: customer.name ?? "", company: customer.company ?? "", phone: customer.phone ?? "", email: customer.email ?? "", piva: customer.piva ?? "", address: customer.address ?? "", notes: customer.notes ?? "" });
+      setForm({ name: customer.name ?? "", kind: customer.kind === "piva" ? "piva" : "privato", cf: customer.cf ?? "", sdi: customer.sdi ?? "", pec: customer.pec ?? "", company: customer.company ?? "", phone: customer.phone ?? "", email: customer.email ?? "", piva: customer.piva ?? "", address: customer.address ?? "", notes: customer.notes ?? "" });
     }
   }, [customer]);
 
@@ -77,7 +82,11 @@ function ClienteScreen() {
   const invoices = useMemo(() => (invoicesQ.data ?? []).filter((i) => i.customer_id === id), [invoicesQ.data, id]);
 
   const save = useMutation({
-    mutationFn: () => (isNew ? api.post<Customer>("/api/customers", form) : api.patch<Customer>(`/api/customers/${id}`, form)),
+    // i campi del tipo non scelto vengono svuotati
+    mutationFn: () => {
+      const body = form.kind === "piva" ? { ...form, cf: "" } : { ...form, piva: "", sdi: "", pec: "" };
+      return isNew ? api.post<Customer>("/api/customers", body) : api.patch<Customer>(`/api/customers/${id}`, body);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries();
       toast.show(isNew ? "Cliente aggiunto" : "Cliente aggiornato");
@@ -109,11 +118,20 @@ function ClienteScreen() {
   const formView = (
     <>
       <KeyboardAwareScrollView contentContainerStyle={styles.content} bottomOffset={90} keyboardShouldPersistTaps="handled">
-        <Input label="Nome e cognome *" testID="cliente-input-nome" value={form.name} onChangeText={(v) => setForm((f) => ({ ...f, name: v }))} placeholder="Es. Mario Rossi" error={error} />
-        <Input label="Azienda / Ragione sociale" testID="cliente-input-azienda" value={form.company} onChangeText={(v) => setForm((f) => ({ ...f, company: v }))} placeholder="Es. Trasporti Rossi SRL" />
+        <KindPicker value={form.kind} onChange={(kind) => setForm((f) => ({ ...f, kind }))} testID="cliente-kind" />
+        <Input label={form.kind === "piva" ? "Referente / nome *" : "Nome e cognome *"} testID="cliente-input-nome" value={form.name} onChangeText={(v) => setForm((f) => ({ ...f, name: v }))} placeholder="Es. Mario Rossi" error={error} />
+        {form.kind === "piva" ? (
+          <>
+            <Input label="Ragione sociale" testID="cliente-input-azienda" value={form.company} onChangeText={(v) => setForm((f) => ({ ...f, company: v }))} placeholder="Es. Az. Agricola Rossi" />
+            <Input label="Partita IVA" testID="cliente-input-piva" value={form.piva} onChangeText={(v) => setForm((f) => ({ ...f, piva: v }))} keyboardType="number-pad" placeholder="11 cifre" />
+            <Input label="Codice Univoco SDI" testID="cliente-input-sdi" value={form.sdi} onChangeText={(v) => setForm((f) => ({ ...f, sdi: v.toUpperCase() }))} autoCapitalize="characters" placeholder="7 caratteri" />
+            <Input label="PEC" testID="cliente-input-pec" value={form.pec} onChangeText={(v) => setForm((f) => ({ ...f, pec: v }))} keyboardType="email-address" autoCapitalize="none" placeholder="nome@pec.it" />
+          </>
+        ) : (
+          <Input label="Codice Fiscale" testID="cliente-input-cf" value={form.cf} onChangeText={(v) => setForm((f) => ({ ...f, cf: v.toUpperCase() }))} autoCapitalize="characters" placeholder="Facoltativo" />
+        )}
         <Input label="Telefono" testID="cliente-input-telefono" value={form.phone} onChangeText={(v) => setForm((f) => ({ ...f, phone: v }))} keyboardType="phone-pad" placeholder="+39 333 0000000" />
         <Input label="Email" testID="cliente-input-email" value={form.email} onChangeText={(v) => setForm((f) => ({ ...f, email: v }))} keyboardType="email-address" autoCapitalize="none" placeholder="nome@email.it" />
-        <Input label="Partita IVA / Cod. fiscale" testID="cliente-input-piva" value={form.piva} onChangeText={(v) => setForm((f) => ({ ...f, piva: v }))} />
         <Input label="Indirizzo" testID="cliente-input-indirizzo" value={form.address} onChangeText={(v) => setForm((f) => ({ ...f, address: v }))} placeholder="Via, CAP, città" />
         <Input label="Note" testID="cliente-input-note" value={form.notes} onChangeText={(v) => setForm((f) => ({ ...f, notes: v }))} multiline placeholder="Note sul cliente…" />
         <View style={{ height: 120 + insets.bottom }} />
@@ -169,7 +187,10 @@ function ClienteScreen() {
             <Text style={[styles.avatarText, { color: colors.brandPrimary }]}>{initials(customer.company || customer.name)}</Text>
           </View>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.name}>{customer.name}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+              <Text style={styles.name}>{customer.name}</Text>
+              <KindBadge kind={customer.kind} testID="cliente-kind-badge" />
+            </View>
             {customer.company ? <Text style={styles.sub}>{customer.company}</Text> : null}
             {(customer.spent ?? 0) > 0 ? <Badge label={`Fatturato ${eur(customer.spent ?? 0)}`} tone="brand" testID="cliente-spent-badge" /> : null}
           </View>
@@ -185,7 +206,7 @@ function ClienteScreen() {
             <Button label="Email" icon="email-outline" size="sm" variant="secondary" onPress={() => Linking.openURL(`mailto:${customer.email}`)} testID="cliente-email-button" style={{ flex: 1 }} />
           ) : null}
         </View>
-        {customer.piva ? <InfoRow label="P.IVA / C.F." value={customer.piva} /> : null}
+        {fiscalLine(customer) ? <InfoRow label={customer.kind === "piva" ? "Dati fiscali" : "Codice Fiscale"} value={fiscalLine(customer)} /> : customer.piva ? <InfoRow label="P.IVA / C.F." value={customer.piva} /> : null}
         {customer.address ? <InfoRow label="Indirizzo" value={customer.address} /> : null}
         {customer.notes ? <InfoRow label="Note" value={customer.notes} /> : null}
       </Card>

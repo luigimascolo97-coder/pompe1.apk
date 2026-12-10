@@ -12,6 +12,7 @@ import type { Part, Vehicle } from "@/src/lib/types";
 import { safeBack } from "@/src/navigation";
 import { Button, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView, MaterialCommunityIcons, Screen, SelectSheet } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
+import { RestockCard } from "@/src/components/restock-card";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
 interface LoadItem {
@@ -121,6 +122,7 @@ function ListaCarico() {
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View style={{ gap: spacing.sm }}>
+              <RestockCard vanId={id} />
               {all.length ? (
                 <Input
                   testID="carico-search-input"

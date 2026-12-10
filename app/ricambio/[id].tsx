@@ -115,9 +115,13 @@ function RicambioScreen() {
       };
       return isNew ? api.post<Part>("/api/parts", payload) : api.patch<Part>(`/api/parts/${id}`, payload);
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       queryClient.invalidateQueries();
-      toast.show(isNew ? "Ricambio aggiunto al magazzino" : "Ricambio aggiornato");
+      const r = res as Part & { merged?: boolean; workshop_note?: string };
+      if (r.merged) toast.show("Prodotto già presente in officina: ho aggiornato la scheda esistente");
+      else if (r.workshop_note) toast.show(`${isNew ? "Aggiunto al furgone" : "Ricambio aggiornato"}. ${r.workshop_note}`);
+      else if (isNew && vehicle) toast.show("Aggiunto al furgone e scaricato dall'officina");
+      else toast.show(isNew ? "Ricambio aggiunto al magazzino" : "Ricambio aggiornato");
       safeBack(router);
     },
     onError: (e) => toast.show(e instanceof Error ? e.message : "Errore di salvataggio", "error"),
@@ -168,6 +172,13 @@ function RicambioScreen() {
       ) : (
         <>
           <KeyboardAwareScrollView contentContainerStyle={styles.content} bottomOffset={90} keyboardShouldPersistTaps="handled">
+            {isNew ? (
+              <Text style={{ color: colors.muted, fontSize: 13 }} testID="ricambio-wh-hint">
+                {vehicle
+                  ? "Furgone: solo i ricambi per i lavori esterni. Il pezzo compare anche in Officina e le quantità caricate vengono scaricate da lì."
+                  : "Officina: inventario completo. Se il prodotto esiste già (stesso codice o nome) aggiorno quella scheda. Non finisce sul furgone da solo."}
+              </Text>
+            ) : null}
             <Input label="Nome ricambio *" testID="ricambio-input-nome" value={form.name} onChangeText={(v) => set("name", v)} placeholder="Es. Iniettore Bosch 0445110…" error={errors.name} />
             <Input label="Codice principale (es. Bosch)" testID="ricambio-input-codice" value={form.code} onChangeText={(v) => set("code", v)} autoCapitalize="characters" placeholder="0 445 110 071" />
             <View style={{ gap: spacing.sm }} testID="ricambio-altri-codici">

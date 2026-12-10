@@ -10,6 +10,7 @@ import { eur, fmtDate, JOB_STATUS_LABELS, WORK_TYPE_LABELS } from "@/src/lib/for
 import type { Job } from "@/src/lib/types";
 import { VoiceFab } from "@/src/components/voice-fab";
 import { usesNativeTabs } from "@/src/navigation";
+import { SyncBanner } from "@/src/components/sync-banner";
 import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView } from "@/src/components/ui";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -17,6 +18,7 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "tutti", label: "Tutti" },
   { value: "da_fare", label: "Da fare" },
   { value: "in_corso", label: "In corso" },
+  { value: "in_sospeso", label: "In sospeso" },
   { value: "collaudo", label: "Collaudo" },
   { value: "completato", label: "Completati" },
   { value: "consegnato", label: "Consegnati" },
@@ -25,6 +27,7 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
 const STATUS_TONES: Record<string, "neutral" | "info" | "warning" | "success" | "brand"> = {
   da_fare: "neutral",
   in_corso: "info",
+  in_sospeso: "warning",
   collaudo: "warning",
   completato: "success",
   consegnato: "brand",
@@ -60,7 +63,7 @@ function Lavori() {
     return list;
   }, [q.data, status, search]);
 
-  const activeCount = (q.data ?? []).filter((j) => ["da_fare", "in_corso", "collaudo"].includes(j.status)).length;
+  const activeCount = (q.data ?? []).filter((j) => ["da_fare", "in_corso", "in_sospeso", "collaudo"].includes(j.status)).length;
 
   return (
     <Protected>
@@ -102,6 +105,7 @@ function Lavori() {
             contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: 130 + bottomChrome }}
             refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor={colors.brandPrimary} />}
             renderItem={({ item }) => <JobCard job={item} onPress={() => router.push(`/lavoro/${item.id}`)} />}
+            ListHeaderComponent={<SyncBanner />}
             ListEmptyComponent={
               <EmptyState
                 icon="wrench-outline"
@@ -136,6 +140,7 @@ export function JobCard({ job, onPress }: { job: Job; onPress: () => void }) {
         <View style={{ flex: 1, gap: 2 }}>
           <View style={styles.rowLeft}>
             {job.priority === "urgente" ? <Badge label="URGENTE" tone="error" /> : job.priority === "alta" ? <Badge label="ALTA" tone="warning" /> : null}
+            {(job as Job & { pending?: boolean }).pending ? <Badge label="Da inviare" tone="warning" testID={`job-pending-${job.id}`} /> : null}
             <Text style={styles.customer}>{job.customer_name}</Text>
           </View>
           <Text style={styles.sub}>{[job.vehicle, job.plate].filter(Boolean).join(" · ") || "Veicolo non indicato"}</Text>

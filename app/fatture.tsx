@@ -11,6 +11,7 @@ import { eur, fmtDate, giorniLabel, INVOICE_STATUS_LABELS, isValidDateStr, today
 import type { Invoice, Settings } from "@/src/lib/types";
 import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView, MiniBar } from "@/src/components/ui";
 import { sendPaymentReminder } from "@/src/lib/whatsapp";
+import { LedgerCard, PassiveInvoices } from "@/src/components/passive-invoices";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
 const FILTERS: { value: string; label: string }[] = [
@@ -42,6 +43,7 @@ function Fatture() {
   const router = useRouter();
   const [filter, setFilter] = useState("tutte");
   const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<"attive" | "passive">("attive");
 
   const q = useQuery({ queryKey: ["invoices"], queryFn: () => api.get<Invoice[]>("/api/invoices") });
 
@@ -66,10 +68,22 @@ function Fatture() {
       <View style={styles.screen} testID="fatture-screen">
         <Header
           title="Fatture"
-          subtitle="Registro fatture emesse"
+          subtitle={tab === "attive" ? "Fatturato attivo: fatture emesse" : "Fatturato passivo: fatture dei fornitori"}
           onBack={() => safeBack(router)}
-          right={<IconButton icon="file-upload-outline" onPress={() => router.push("/importa-fattura")} testID="importa-fattura-button" tone="brand" />}
+          right={tab === "attive" ? <IconButton icon="file-upload-outline" onPress={() => router.push("/importa-fattura")} testID="importa-fattura-button" tone="brand" /> : undefined}
         />
+        <View style={styles.tabs} testID="fatture-tabs">
+          {(["attive", "passive"] as const).map((t) => (
+            <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && { backgroundColor: colors.brandPrimary }]} testID={`fatture-tab-${t}`} accessibilityRole="tab">
+              <Text style={[styles.tabText, { color: tab === t ? colors.onBrandPrimary : colors.onSurfaceSecondary }]}>{t === "attive" ? "Attive (emesse)" : "Passive (fornitori)"}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <LedgerCard />
+        {tab === "passive" ? (
+          <PassiveInvoices />
+        ) : (
+        <>
         <View style={styles.summary} testID="fatture-summary">
           <View style={styles.summaryItem}>
             <Text style={styles.summaryLabel}>Emesso</Text>
@@ -120,6 +134,8 @@ function Fatture() {
         )}
 
         <FAB label="Emetti fattura" icon="plus" onPress={() => router.push("/fattura/nuova")} bottom={insets.bottom + 16} testID="nuova-fattura-fab" />
+        </>
+        )}
       </View>
     </Protected>
   );
@@ -166,6 +182,9 @@ function InvoiceCard({ invoice, onPress }: { invoice: Invoice; onPress: () => vo
 
 const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.surface },
+  tabs: { flexDirection: "row", marginHorizontal: spacing.lg, marginBottom: spacing.sm, backgroundColor: colors.surfaceTertiary, borderRadius: radius.pill, padding: 4, gap: 4 },
+  tab: { flex: 1, minHeight: 40, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
+  tabText: { fontSize: fontSizes.sm, fontWeight: "700" },
   summary: {
     flexDirection: "row",
     marginHorizontal: spacing.lg,

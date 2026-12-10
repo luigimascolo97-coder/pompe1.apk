@@ -34,7 +34,7 @@ import { makeStyles, spacing, fontSizes, radius, useTheme } from "@/src/theme";
 
 const WORK_TYPES = ["pompa", "iniettori", "iniettore_pompa", "turbo", "manutenzione", "altro"];
 const PRIORITIES = ["normale", "alta", "urgente"];
-const STATUSES = ["da_fare", "in_corso", "collaudo", "completato", "consegnato"];
+const STATUSES = ["da_fare", "in_corso", "in_sospeso", "collaudo", "completato", "consegnato"];
 
 interface JobFormState {
   customer_id: string | null;
@@ -130,8 +130,8 @@ function LavoroScreen() {
   const customerOptions = (customersQ.data ?? []).map((c) => ({
     value: c.id,
     label: c.name,
-    sub: [c.company, c.phone].filter(Boolean).join(" · ") || undefined,
-    search: [c.email, c.piva, c.address].filter(Boolean).join(" "),
+    sub: [c.kind === "piva" ? "P.IVA" : "Privato", c.company, c.phone].filter(Boolean).join(" · "),
+    search: [c.email, c.piva, c.cf, c.address].filter(Boolean).join(" "),
   }));
   const estimate = parseImporto(form.price) || 0;
   // cliente creato da qui: al ritorno viene selezionato in automatico
@@ -212,7 +212,11 @@ function LavoroScreen() {
     <Screen testID="lavoro-form-screen">
       <Header
         title={isNew ? "Nuovo lavoro" : "Ordine di lavoro"}
-        subtitle={isNew ? "Pompe & iniettori" : jobQ.data?.customer_name}
+        subtitle={
+          isNew
+            ? "Pompe & iniettori"
+            : `${jobQ.data?.customer_name ?? ""}${jobQ.data ? ` · ${(customersQ.data ?? []).find((c) => c.id === jobQ.data!.customer_id)?.kind === "piva" ? "P.IVA" : "Privato"}` : ""}`
+        }
         onBack={() => safeBack(router)}
         right={isNew || !isAdminUser ? undefined : <IconButton icon="trash-can-outline" onPress={() => setConfirmDelete(true)} tone="danger" testID="lavoro-delete-button" />}
       />

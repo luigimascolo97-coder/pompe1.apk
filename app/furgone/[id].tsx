@@ -36,8 +36,11 @@ function MagazzinoFurgone() {
   const q = useQuery({ queryKey: ["parts", "van", id], queryFn: () => api.get<Part[]>(`/api/parts?warehouse=${id}`) });
 
   const adjust = useMutation({
-    mutationFn: (p: { id: string; delta: number }) => api.post<Part>(`/api/parts/${p.id}/stock`, { delta: p.delta }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["parts"] }),
+    mutationFn: (p: { id: string; delta: number }) => api.post<Part & { workshop_note?: string }>(`/api/parts/${p.id}/stock`, { delta: p.delta }),
+    onSuccess: (r) => {
+      queryClient.invalidateQueries({ queryKey: ["parts"] });
+      if (r.workshop_note) toast.show(r.workshop_note, "error");
+    },
     onError: (e) => toast.show(e instanceof Error ? e.message : "Errore", "error"),
   });
 

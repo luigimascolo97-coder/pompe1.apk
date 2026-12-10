@@ -195,7 +195,7 @@ function Spese() {
 
   return (
     <Screen testID="spese-screen">
-      <Header title="Spese e scadenze" subtitle={q.data ? `${status === "pagate" ? "Pagato" : "Totale"}: ${eur(status === "pagate" ? q.data.paid_total : q.data.total)}` : "Tasse, utenze, contributi, rinnovi"} onBack={() => safeBack(router)} />
+      <Header title="Spese e scadenze" subtitle={q.data ? `${status === "pagate" ? "Pagato" : "Totale"}: ${eur(status === "pagate" ? q.data.paid_total : q.data.total)}` : "Tasse, utenze, contributi, rinnovi"} onBack={() => safeBack(router)} right={<IconButton icon="chart-bar" onPress={() => router.push("/piano-spese")} testID="spese-piano-button" tone="brand" />} />
       <ChipRow testID="spese-filter">
         {[
           ["da_pagare", "Da pagare"],

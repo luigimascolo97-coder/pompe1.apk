@@ -10,6 +10,9 @@ import { useEffect } from "react";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { ToastProvider } from "@/src/components/toast";
 import { AuthProvider } from "@/src/lib/auth";
+import { loadPrefs } from "@/src/lib/prefs";
+import { autoLocalWarehouse } from "@/src/components/local-warehouse-card";
+import { StatusBar } from "expo-status-bar";
 import { queryClient } from "@/src/query-client";
 import { useTheme } from "@/src/theme";
 
@@ -20,7 +23,11 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 LogBox.ignoreAllLogs(true)
 
 export default function RootLayout() {
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
+  useEffect(() => {
+    void loadPrefs();
+    void autoLocalWarehouse(); // magazzino sul telefono in automatico (la prima volta che c'è rete)
+  }, []);
   // Barlow Condensed (4 pesi) per i titoli; corpo con font di sistema.
   const [fontsLoaded, fontError] = useFonts({
     "BarlowCondensed": require("../assets/fonts/BarlowCondensed-Regular.ttf"),
@@ -44,6 +51,7 @@ export default function RootLayout() {
           <KeyboardProvider>
             <AuthProvider>
               <ToastProvider>
+                <StatusBar style={scheme === "light" ? "dark" : "light"} />
                 <Stack
                   screenOptions={{
                     headerShown: false,

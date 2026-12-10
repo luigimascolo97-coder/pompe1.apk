@@ -12,6 +12,7 @@ import { VoiceFab } from "@/src/components/voice-fab";
 import { SupplierList } from "@/src/components/supplier-list";
 import { usesNativeTabs } from "@/src/navigation";
 import { Badge, Chip, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView } from "@/src/components/ui";
+import { KindBadge } from "@/src/components/customer-kind";
 import { makeStyles, spacing, fonts, fontSizes, useTheme } from "@/src/theme";
 
 export default function ClientiScreen() {
@@ -30,14 +31,16 @@ function Clienti() {
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<"clienti" | "fornitori">("clienti");
+  const [kind, setKind] = useState<"tutti" | "piva" | "privato">("tutti");
 
   const q = useQuery({ queryKey: ["customers"], queryFn: () => api.get<Customer[]>("/api/customers") });
 
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase();
-    if (!s) return q.data ?? [];
-    return (q.data ?? []).filter((c) => [c.name, c.company, c.phone].some((f) => (f ?? "").toLowerCase().includes(s)));
-  }, [q.data, search]);
+    const byKind = (q.data ?? []).filter((c) => kind === "tutti" || (c.kind === "piva" ? "piva" : "privato") === kind);
+    if (!s) return byKind;
+    return byKind.filter((c) => [c.name, c.company, c.phone, c.piva, c.cf].some((f) => (f ?? "").toLowerCase().includes(s)));
+  }, [q.data, search, kind]);
 
   return (
     <Protected>
@@ -58,6 +61,13 @@ function Clienti() {
           />
         </View>
 
+        {tab === "clienti" ? (
+          <View style={styles.tabs} testID="clienti-kind-filter">
+            {(["tutti", "piva", "privato"] as const).map((k) => (
+              <Chip key={k} label={k === "tutti" ? "Tutti" : k === "piva" ? "P.IVA" : "Privati"} selected={kind === k} onPress={() => setKind(k)} testID={`clienti-kind-${k}`} />
+            ))}
+          </View>
+        ) : null}
         {tab === "fornitori" ? (
           <SupplierList search={search} bottomPad={130 + bottomChrome} />
         ) : q.isLoading ? (
@@ -116,6 +126,7 @@ function CustomerRow({ customer, onPress, onCall, onWhatsApp }: { customer: Cust
           <Text style={styles.name} numberOfLines={1}>
             {customer.name}
           </Text>
+          <KindBadge kind={customer.kind} testID={`customer-kind-${customer.id}`} />
           {(customer.spent ?? 0) > 0 ? <Badge label={eur(customer.spent ?? 0)} tone="brand" testID={`customer-spent-${customer.id}`} /> : null}
         </View>
         <Text style={styles.sub} numberOfLines={1}>

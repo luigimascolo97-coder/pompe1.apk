@@ -2,7 +2,7 @@ import type React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Protected } from "@/src/lib/auth";
@@ -10,12 +10,16 @@ import { api } from "@/src/lib/api";
 import { CATEGORY_LABELS, eur } from "@/src/lib/format";
 import type { Part, Vehicle } from "@/src/lib/types";
 import { TransferSheet } from "@/src/components/transfer-sheet";
-import { RefillSheet, useRefill } from "@/src/components/refill-sheet";
+import { useRestockCount } from "@/src/components/restock-card";
 import { VoiceFab } from "@/src/components/voice-fab";
 import { usesNativeTabs } from "@/src/navigation";
-import { Badge, Button, Chip, ChipRow, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView, MaterialCommunityIcons, MiniBar } from "@/src/components/ui";
+import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, IconButton, Input, LoadingView, MaterialCommunityIcons, MiniBar, SelectSheet } from "@/src/components/ui";
+import { PartPhotoButton } from "@/src/components/part-photo";
+import { usePrefs } from "@/src/lib/prefs";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, useTheme } from "@/src/theme";
+
+const isLow = (p: Part, minStock: number) => p.quantity <= (p.min_stock > 0 ? p.min_stock : minStock);
 
 const CATEGORIES: { value: string; label: string }[] = [
   { value: "tutti", label: "Tutti" },
@@ -46,6 +50,8 @@ function Magazzino() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
+  const { minStock } = usePrefs(); // soglia scelta in Impostazioni per i ricambi senza scorta minima propria
+  const narrow = useWindowDimensions().width < 600; // telefono: ricerca a tutta larghezza, pulsanti sotto
 
   const [category, setCategory] = useState("tutti");
   const [search, setSearch] = useState("");
@@ -60,10 +66,9 @@ function Magazzino() {
   const vehicles = useMemo(() => vehiclesQ.data ?? [], [vehiclesQ.data]);
   // il furgone è il magazzino più usato: si apre per primo
   const fromParam = !w || w === "furgone" ? (vehicles[0]?.id ?? "officina") : w;
-  const [refillOpen, setRefillOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const warehouse = picked && picked.t === t ? picked.value : fromParam;
   const setWarehouse = (value: string) => setPicked({ t, value });
-  const van = vehicles.find((v) => v.id === warehouse);
   const isVan = warehouse !== "officina";
 
   const q = useQuery({
@@ -71,15 +76,30 @@ function Magazzino() {
     queryFn: () => api.get<Part[]>(`/api/parts?warehouse=${warehouse}`),
     enabled: !vehiclesQ.isLoading,
   });
-  const refillQ = useRefill(isVan ? warehouse : null);
-  const refillCount = (refillQ.data ?? []).filter((r) => r.proposed > 0).length;
+  const restockCount = useRestockCount(isVan ? warehouse : null);
+  // funzioni meno usate raccolte in "Altro" (la ricarica è dentro "Da rimettere", con la lista di carico)
+  const tools = isVan
+    ? [
+        { value: `/scansiona?warehouse=${warehouse}`, label: "Scansiona", sub: "Carica merce da foto o bolla" },
+        { value: `/inventario/${warehouse}`, label: "Inventario", sub: "Conta i pezzi a bordo" },
+        { value: `/consumi/${warehouse}`, label: "Consumi", sub: "Cosa usi di più sul furgone" },
+        { value: `/movimenti?w=${warehouse}`, label: "Movimenti", sub: "Storico carichi e scarichi" },
+      ]
+    : [
+        { value: "/ordini", label: "Ordine fornitori", sub: "Prepara l'ordine su WhatsApp" },
+        { value: "/scansiona?warehouse=officina", label: "Scansiona", sub: "Carica merce da foto o bolla" },
+        { value: "/listino", label: "Listino fornitore", sub: "Prezzi e listino online" },
+        { value: "/fornitori", label: "Fornitori", sub: "Contatti e acquisti" },
+        { value: "/margini", label: "Margini", sub: "Guadagno sui ricambi" },
+        { value: "/movimenti?w=officina", label: "Movimenti", sub: "Storico carichi e scarichi" },
+      ];
 
   const restock = useMutation({
-    mutationFn: (p: { id: string; delta: number }) => api.post<Part>(`/api/parts/${p.id}/stock`, { delta: p.delta }),
-    onSuccess: () => {
+    mutationFn: (p: { id: string; delta: number }) => api.post<Part & { workshop_note?: string }>(`/api/parts/${p.id}/stock`, { delta: p.delta }),
+    onSuccess: (r, v) => {
       queryClient.invalidateQueries({ queryKey: ["parts"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      toast.show("Giacenza aggiornata");
+      toast.show(r.workshop_note || (isVan && v.delta > 0 ? "Giacenza furgone aggiornata (scaricata dall'officina)" : "Giacenza aggiornata"), r.workshop_note ? "error" : undefined);
     },
     onError: (e) => toast.show(e instanceof Error ? e.message : "Errore aggiornamento", "error"),
   });
@@ -87,7 +107,7 @@ function Magazzino() {
   const filtered = useMemo(() => {
     let list = q.data ?? [];
     if (category !== "tutti") list = list.filter((p) => p.category === category);
-    if (onlyLow) list = list.filter((p) => p.quantity <= p.min_stock);
+    if (onlyLow) list = list.filter((p) => isLow(p, minStock));
     const s = search.trim().toLowerCase();
     if (s) {
       const compact = s.replace(/[\s.\-/]/g, "");
@@ -99,66 +119,49 @@ function Magazzino() {
       );
     }
     return list;
-  }, [q.data, category, onlyLow, search]);
+  }, [q.data, category, onlyLow, search, minStock]);
 
-  const lowCount = (q.data ?? []).filter((p) => p.quantity <= p.min_stock).length;
+  const lowCount = (q.data ?? []).filter((p) => isLow(p, minStock)).length;
   const totalValue = (q.data ?? []).reduce((acc, p) => acc + (p.purchase_price ?? 0) * (p.quantity ?? 0), 0);
 
   return (
     <Protected>
       <View style={styles.screen} testID="magazzino-screen">
-        <Header
-          title="Magazzino"
-          subtitle={`${isVan ? `${van?.name ?? "Furgone"} · ` : ""}${q.data?.length ?? 0} articoli · valore € ${totalValue.toFixed(0)}`}
-          right={<IconButton icon="history" onPress={() => router.push(`/movimenti?w=${warehouse}`)} testID="magazzino-history-button" />}
-        />
-        <View style={styles.segment} testID="magazzino-switch">
-          {vehicles.length === 0 ? (
-            <SegmentButton label="Furgone" icon="van-utility" selected={false} onPress={() => router.push("/flotta")} testID="magazzino-switch-furgone" />
-          ) : (
-            vehicles.map((v) => (
-              <SegmentButton key={v.id} label={vehicles.length === 1 ? "Furgone" : v.name} icon="van-utility" selected={warehouse === v.id} onPress={() => setWarehouse(v.id)} testID={`magazzino-switch-${v.id}`} />
-            ))
-          )}
-          <SegmentButton label="Officina" icon="garage" selected={!isVan} onPress={() => setWarehouse("officina")} testID="magazzino-switch-officina" />
-        </View>
-        {isVan ? (
-          <View style={styles.vanActions}>
-            <Button label="Scansiona" icon="line-scan" size="sm" onPress={() => router.push(`/scansiona?warehouse=${warehouse}`)} testID="van-scan-button" style={styles.vanBtn} />
-            <Button label="Lettore codici" icon="barcode-scan" variant="secondary" size="sm" onPress={() => router.push("/lettore")} testID="van-reader-button" style={styles.vanBtn} />
-            <Button label="Inventario" icon="clipboard-check-outline" variant="secondary" size="sm" onPress={() => router.push(`/inventario/${warehouse}`)} testID="van-inventory-button" style={styles.vanBtn} />
-            <Button label="Consumi" icon="chart-box-outline" variant="secondary" size="sm" onPress={() => router.push(`/consumi/${warehouse}`)} testID="van-usage-button" style={styles.vanBtn} />
-            <Button label="Lista di carico" icon="clipboard-list-outline" variant="secondary" size="sm" onPress={() => router.push(`/carico/${warehouse}`)} testID="van-loadlist-button" style={styles.vanBtn} />
-            <Button
-              label={refillCount ? `Ricarica (${refillCount})` : "Ricarica"}
-              icon="refresh"
-              variant={refillCount ? "primary" : "secondary"}
-              size="sm"
-              onPress={() => setRefillOpen(true)}
-              testID="van-refill-button"
-              style={styles.vanBtn}
-            />
+        <View style={[styles.top, { paddingTop: insets.top + spacing.sm }]}>
+          <View style={styles.titleLine}>
+            <Text style={styles.screenTitle}>Magazzino</Text>
+            <Text style={styles.count} numberOfLines={1} testID="magazzino-subtitle">
+              {q.data?.length ?? 0} articoli · {eur(totalValue)}
+            </Text>
           </View>
-        ) : (
-          <View style={styles.vanActions}>
-            <Button label="Scansiona" icon="line-scan" size="sm" onPress={() => router.push("/scansiona?warehouse=officina")} testID="workshop-scan-button" style={styles.vanBtn} />
-            <Button label="Lettore codici" icon="barcode-scan" variant="secondary" size="sm" onPress={() => router.push("/lettore")} testID="workshop-reader-button" style={styles.vanBtn} />
-            <Button label="Listino fornitore" icon="file-table-outline" variant="secondary" size="sm" onPress={() => router.push("/listino")} testID="workshop-pricelist-button" style={styles.vanBtn} />
-            <Button label="Fornitori" icon="truck-delivery-outline" variant="secondary" size="sm" onPress={() => router.push("/fornitori")} testID="workshop-suppliers-button" style={styles.vanBtn} />
-            <Button label="Ordine fornitori" icon="whatsapp" variant="secondary" size="sm" onPress={() => router.push("/ordini")} testID="workshop-orders-button" style={styles.vanBtn} />
-            <Button label="Scorte" icon="chart-timeline-variant" variant="secondary" size="sm" onPress={() => router.push("/scorte")} testID="workshop-stock-button" style={styles.vanBtn} />
-            <Button label="Margini" icon="cash-plus" variant="secondary" size="sm" onPress={() => router.push("/margini")} testID="workshop-margins-button" style={styles.vanBtn} />
+          <View style={styles.segment} testID="magazzino-switch">
+            {vehicles.length === 0 ? (
+              <SegmentButton label="Furgone" icon="van-utility" selected={false} onPress={() => router.push("/flotta")} testID="magazzino-switch-furgone" />
+            ) : (
+              vehicles.map((v) => (
+                <SegmentButton key={v.id} label={vehicles.length === 1 ? "Furgone" : v.name} icon="van-utility" selected={warehouse === v.id} onPress={() => setWarehouse(v.id)} testID={`magazzino-switch-${v.id}`} />
+              ))
+            )}
+            <SegmentButton label="Officina" icon="garage" selected={!isVan} onPress={() => setWarehouse("officina")} testID="magazzino-switch-officina" />
           </View>
-        )}
-        <View style={styles.searchWrap}>
-          <Input
-            testID="magazzino-search-input"
-            placeholder="Cerca nome, codice, fornitore…"
-            value={search}
-            onChangeText={setSearch}
-            returnKeyType="search"
-            clearButtonMode="while-editing"
-          />
+          <View style={[styles.searchRow, narrow && { flexWrap: "wrap" }]}>
+            <View style={narrow ? { width: "100%" } : { flex: 1 }}>
+              <Input
+                testID="magazzino-search-input"
+                placeholder="Cerca nome, codice, fornitore…"
+                value={search}
+                onChangeText={setSearch}
+                returnKeyType="search"
+                clearButtonMode="while-editing"
+              />
+            </View>
+            {isVan ? (
+              <QuickButton icon="truck-check-outline" label={restockCount ? `Da rimettere (${restockCount})` : "Da rimettere"} highlight={restockCount > 0} onPress={() => router.push(`/carico/${warehouse}`)} testID="van-restock-button" grow={narrow} />
+            ) : (
+              <QuickButton icon="cart-outline" label="Ordini / Scorte" onPress={() => router.push("/scorte")} testID="workshop-stock-button" grow={narrow} />
+            )}
+            <QuickButton icon="dots-horizontal" label="Altro" onPress={() => setToolsOpen(true)} testID="magazzino-tools-button" grow={narrow} />
+          </View>
         </View>
         <ChipRow testID="magazzino-filter-chips">
           {CATEGORIES.map((c) => (
@@ -211,7 +214,15 @@ function Magazzino() {
           testID="nuovo-ricambio-fab"
         />
         <TransferSheet part={moving} onClose={() => setMoving(null)} />
-        {isVan ? <RefillSheet vehicleId={warehouse} visible={refillOpen} onClose={() => setRefillOpen(false)} /> : null}
+        <SelectSheet
+          visible={toolsOpen}
+          title={isVan ? "Strumenti furgone" : "Strumenti officina"}
+          options={tools}
+          value={null}
+          onSelect={(v) => router.push(v as never)}
+          onClose={() => setToolsOpen(false)}
+          testID="magazzino-tools"
+        />
 
         <VoiceFab bottom={bottomChrome + 16} />
       </View>
@@ -232,15 +243,31 @@ function SegmentButton({ label, icon, selected, onPress, testID }: { label: stri
   );
 }
 
+function QuickButton({ icon, label, onPress, testID, highlight, grow }: { icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"]; label: string; onPress: () => void; testID: string; highlight?: boolean; grow?: boolean }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  return (
+    <Pressable onPress={onPress} style={[styles.quick, grow && { flex: 1, maxWidth: undefined }, highlight && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]} testID={testID} accessibilityRole="button" accessibilityLabel={label}>
+      <MaterialCommunityIcons name={icon} size={22} color={highlight ? colors.onBrandPrimary : colors.onSurface} />
+      <Text style={[styles.quickText, { color: highlight ? colors.onBrandPrimary : colors.onSurface }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function PartCard({ part, onPress, onRestock, onUse, onMove }: { part: Part; onPress: () => void; onRestock: () => void; onUse: () => void; onMove: () => void }) {
   const styles = useStyles();
   const { colors } = useTheme();
-  const low = part.quantity <= part.min_stock;
-  const ratio = part.min_stock > 0 ? part.quantity / Math.max(part.min_stock * 2, part.quantity, 1) : 1;
+  const { minStock } = usePrefs();
+  const low = isLow(part, minStock);
+  const effMin = part.min_stock > 0 ? part.min_stock : minStock;
+  const ratio = effMin > 0 ? part.quantity / Math.max(effMin * 2, part.quantity, 1) : part.quantity > 0 ? 1 : 0;
   const tone = low ? (part.quantity <= 0 ? "error" : "warning") : "success";
   return (
     <View style={styles.card} testID={`part-card-${part.id}`}>
       <View style={styles.rowTop}>
+        <PartPhotoButton part={part} size="lg" />
         <View style={{ flex: 1 }}>
           <View style={styles.titleRow}>
             <Text style={styles.name}>{part.name}</Text>
@@ -262,7 +289,7 @@ function PartCard({ part, onPress, onRestock, onUse, onMove }: { part: Part; onP
       </View>
       <View style={styles.barRow}>
         <MiniBar ratio={ratio} tone={tone} />
-        <Text style={styles.minLabel}>min. {part.min_stock}</Text>
+        <Text style={styles.minLabel}>min. {part.min_stock || minStock}</Text>
       </View>
       <View style={styles.rowTop}>
         <Text style={styles.price}>{part.sale_price > 0 ? eur(part.sale_price) : "—"}</Text>
@@ -279,12 +306,16 @@ function PartCard({ part, onPress, onRestock, onUse, onMove }: { part: Part; onP
 
 const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.surface },
-  segment: { flexDirection: "row", gap: spacing.xs, marginHorizontal: spacing.lg, marginBottom: spacing.md, padding: 4, borderRadius: 16, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
+  top: { paddingHorizontal: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xs },
+  titleLine: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: spacing.md },
+  screenTitle: { fontFamily: fonts.displayBold, fontSize: 26, color: colors.onSurface },
+  count: { flexShrink: 1, color: colors.muted, fontSize: fontSizes.sm },
+  searchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  quick: { minHeight: 48, minWidth: 48, paddingHorizontal: spacing.md, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, maxWidth: 210 },
+  quickText: { fontSize: fontSizes.sm, fontWeight: "700", flexShrink: 1 },
+  segment: { flexDirection: "row", gap: spacing.xs, padding: 4, borderRadius: 16, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   segBtn: { flex: 1, minHeight: 48, borderRadius: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, paddingHorizontal: spacing.sm },
   segText: { fontSize: fontSizes.base, fontWeight: "700" },
-  vanActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginHorizontal: spacing.lg, marginBottom: spacing.md },
-  vanBtn: { flexGrow: 1, flexBasis: "45%" },
-  searchWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
   card: { backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, borderRadius: 20, padding: spacing.lg, gap: spacing.md },
   rowTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
   titleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },

@@ -12,6 +12,23 @@ import { makeStyles, spacing, fontSizes, useTheme } from "@/src/theme";
 
 type Snapshot = Parameters<typeof replaceAll>[0];
 
+// prima apertura con rete: copia il magazzino sul telefono e lo attiva, senza dover premere nulla
+let autoRunning = false;
+export async function autoLocalWarehouse(): Promise<void> {
+  if (autoRunning || (await stats()).imported_at) return;
+  autoRunning = true;
+  try {
+    await setLocalEnabled(false);
+    const snap = await api.get<Snapshot>("/api/offline/warehouse");
+    await replaceAll(snap);
+    await setLocalEnabled(true);
+  } catch {
+    // senza rete: riprovo alla prossima apertura
+  } finally {
+    autoRunning = false;
+  }
+}
+
 export function LocalWarehouseCard() {
   const styles = useStyles();
   const { colors } = useTheme();
@@ -64,7 +81,7 @@ export function LocalWarehouseCard() {
         <MaterialCommunityIcons name="cellphone-arrow-down" size={24} color={colors.brandPrimary} />
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Magazzino sul telefono</Text>
-          <Text style={styles.sub}>Officina e furgoni funzionano anche senza internet. Fase 1 della versione offline.</Text>
+          <Text style={styles.sub}>Officina e furgoni funzionano anche senza internet. La copia si fa da sola alla prima apertura con rete.</Text>
         </View>
         <Switch value={on} onValueChange={toggle} disabled={busy} trackColor={{ true: colors.brandPrimary, false: colors.border }} style={{ minHeight: 44 }} testID="local-warehouse-switch" />
       </View>
@@ -73,8 +90,8 @@ export function LocalWarehouseCard() {
           ? `${info.parts} articoli e ${info.moves} movimenti sul telefono · copiati il ${new Date(info.imported_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}`
           : "Nessuna copia sul telefono"}
       </Text>
-      {on ? <Text style={[styles.sub, { color: colors.warning }]}>Ancora sul server (prossima fase): scansione documenti, listini, lettore codici, registra acquisto, pezzi da portare, operazioni di Diesel AI sul magazzino e le statistiche (consumi, scorte, margini).</Text> : null}
-      <Button label={info?.imported_at ? "Ricopia dal server" : "Porta il magazzino sul telefono"} icon="download" variant="secondary" size="sm" loading={busy} onPress={() => setConfirm(true)} testID="local-warehouse-import" />
+      {on ? <Text style={[styles.sub, { color: colors.warning }]}>Ancora sul server: scansione documenti, listini, registra acquisto, Diesel AI e le statistiche.</Text> : null}
+      {info?.imported_at ? <Button label="Ricopia dal server" icon="download" variant="ghost" size="sm" loading={busy} onPress={() => setConfirm(true)} testID="local-warehouse-import" /> : null}
       <ConfirmDialog
         visible={confirm}
         title="Copiare il magazzino sul telefono?"
