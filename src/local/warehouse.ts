@@ -1,7 +1,7 @@
 // Endpoint del magazzino eseguiti sul telefono: stesse risposte del server, così le schermate non cambiano.
 
 import { db, newId, nowIso, save, type Doc, type LPart } from "@/src/local/store";
-import { handleExtra } from "@/src/local/extra";
+import { ensureLocalSupplier, handleExtra } from "@/src/local/extra";
 
 export class LocalError extends Error {
   constructor(
@@ -60,6 +60,39 @@ async function drawFromWorkshop(van: LPart, qty: number, user: User): Promise<st
   return `In Officina ne mancavano ${short}: scaricati solo ${take}`;
 }
 
+async function applyScanLocal(d: Awaited<ReturnType<typeof db>>, b: Record<string, unknown>, user: User) {
+  const supplier = String(b.supplier ?? b.scanned_supplier ?? "").trim();
+  const doc = [b.doc_number, b.doc_date].filter(Boolean).join(" del ");
+  let updated = 0;
+  let created = 0;
+  for (const r of (b.rows as Record<string, unknown>[]) ?? []) {
+    const qty = r2(Number(r.quantity) || 0);
+    const name = String(r.name ?? "").trim();
+    if (!name || qty <= 0) continue;
+    const net = Number(r.net_price) || 0;
+    const byId = r.part_id ? d.parts.find((p) => p.id === r.part_id && !p.deleted_at && !p.vehicle_id) : undefined;
+    const twin = byId ?? findTwin(d.parts, { name, code: String(r.code ?? ""), alt_codes: [] }, null);
+    if (twin) {
+      twin.quantity = r2(twin.quantity + qty);
+      if (net > 0) twin.purchase_price = net;
+      if (supplier && !twin.supplier) twin.supplier = supplier;
+      await logMove(twin, "carico", qty, user, { note: doc ? `Documento ${doc}` : "Da scansione" });
+      updated++;
+    } else {
+      const part = {
+        id: newId(), name, code: String(r.code ?? "").trim(), alt_codes: [], category: String(r.category ?? "ricambi"), quantity: qty, min_stock: 0,
+        purchase_price: net, sale_price: Number(r.sale_price) || 0, supplier, location: "", vehicle_id: null, created_at: nowIso(),
+      } as unknown as LPart;
+      d.parts.push(part);
+      await logMove(part, "nuovo", qty, user, { note: doc ? `Documento ${doc}` : "Da scansione" });
+      created++;
+    }
+  }
+  await save();
+  if (supplier) await ensureLocalSupplier(supplier); // fornitore creato/aggiornato sul telefono
+  return { updated, created, price_suggestions: [] };
+}
+
 export async function syncWorkshopCardsLocal(): Promise<number> {
   const d = await db();
   const before = d.parts.length;
@@ -82,6 +115,7 @@ async function getPart(id: string): Promise<LPart> {
 
 async function logMove(p: LPart, kind: string, qty: number, user: User, extra: { to?: string | null; dest?: string; note?: string; job?: Doc } = {}) {
   const from = p.vehicle_id || null;
+  (p as unknown as Record<string, unknown>).updated_at = nowIso(); // ogni movimento di quantità aggiorna la data di modifica del ricambio
   const m: Doc = {
     id: newId(), part_id: p.id, part_name: p.name, code: p.code, kind, quantity: r2(qty), from_name: await whName(from),
     part_ids: [p.id, ...(extra.dest ? [extra.dest] : [])], from_wh: from || "officina", warehouses: [from || "officina"],
@@ -161,6 +195,8 @@ export async function handleLocal(method: string, path: string, body: Record<str
   }
   if (extra !== undefined) return extra;
   if (seg[0] === "parts" && seg[1] === "sync-workshop" && method === "POST") return { created: await syncWorkshopCardsLocal() };
+  // ricambi confermati da foto fattura / scansione: subito e solo nel magazzino dell'officina sul telefono
+  if (seg[0] === "parts" && seg[1] === "scan" && seg[2] === "apply" && method === "POST") return applyScanLocal(d, body ?? {}, user);
   if (seg[0] === "parts" && !["scan", "identify", "pricelist"].includes(seg[1] ?? "")) {
     if (seg.length === 1 && method === "GET") {
       const wh = q.get("warehouse") || "officina";
@@ -219,6 +255,7 @@ export async function handleLocal(method: string, path: string, body: Record<str
         const before = part.quantity;
         const oldPrice = part.purchase_price;
         for (const f of PART_FIELDS) if (f in b && b[f] !== undefined && b[f] !== null) (part as unknown as Record<string, unknown>)[f] = b[f];
+        (part as unknown as Record<string, unknown>).updated_at = nowIso(); // per l'unione tra dispositivi: vince la modifica più recente
         if ("code" in b) part.code = String(part.code).trim().toUpperCase();
         if ("alt_codes" in b || "code" in b) part.alt_codes = cleanAlt(part.alt_codes, part.code);
         if (part.purchase_price !== oldPrice && !part.vehicle_id) d.prices.unshift({ id: newId(), part_id: part.id, price: part.purchase_price, quantity: null, supplier: part.supplier, kind: "modifica", user_name: user?.name ?? "", date: nowIso() });
@@ -356,6 +393,7 @@ export async function handleLocal(method: string, path: string, body: Record<str
       }
       if (seg.length === 4 && method === "PATCH") {
         if (body?.quantity) it.quantity = r2(Number(body.quantity));
+        it.updated_at = nowIso();
         await save();
         return loadOut(it);
       }

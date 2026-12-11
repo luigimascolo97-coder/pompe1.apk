@@ -85,17 +85,27 @@ async function seedCosts(vid: string) {
   }
 }
 
+export async function exportExtra() {
+  return { suppliers: await getSup(), costs: await getCosts() };
+}
+
+export async function ensureLocalSupplier(name: string) {
+  const list = await getSup();
+  if (list.some((s) => s.key === name.toLowerCase())) return;
+  await storage.setItem(SUP, [...list, { key: name.toLowerCase(), name, phone: "", email: "", contact: "", notes: "", expense_category: "", primary: false }] as never);
+}
+
 // usato dal ripristino da file (backup del server)
-export async function restoreExtra(suppliers: Record<string, unknown>[], costs: Record<string, unknown>[]) {
-  await storage.setItem(
-    SUP,
-    suppliers.map((s) => ({ key: String(s.id ?? s.key ?? s.name ?? "").toLowerCase(), name: String(s.name ?? s.id ?? ""), phone: String(s.phone ?? ""), email: String(s.email ?? ""), contact: String(s.contact ?? ""), notes: String(s.notes ?? ""), expense_category: String(s.expense_category ?? ""), primary: !!s.primary })) as never,
-  );
-  await storage.setItem(
-    COSTS,
-    costs.map((c) => ({ id: String(c.id), vehicle_id: String(c.vehicle_id ?? ""), kind: String(c.kind ?? "carburante"), amount: Number(c.amount ?? 0), date: String(c.date ?? "").slice(0, 10), km: (c.km as number) ?? null, liters: (c.liters as number) ?? null, price_per_liter: (c.price_per_liter as number) ?? null, notes: String(c.notes ?? "") })) as never,
-  );
-  await storage.setItem(SEEDED, ["suppliers", "costs-all"] as never);
+export async function restoreExtra(suppliers: Record<string, unknown>[], costs: Record<string, unknown>[], merge = false) {
+  const oldSup = merge ? await getSup() : [];
+  const oldCosts = merge ? await getCosts() : [];
+  const newSup: LSupplier[] = suppliers.map((s) => ({ key: String(s.id ?? s.key ?? s.name ?? "").toLowerCase(), name: String(s.name ?? s.id ?? ""), phone: String(s.phone ?? ""), email: String(s.email ?? ""), contact: String(s.contact ?? ""), notes: String(s.notes ?? ""), expense_category: String(s.expense_category ?? ""), primary: !!s.primary }));
+  await storage.setItem(SUP, [...oldSup.filter((o) => !newSup.some((n) => n.key === o.key)), ...newSup] as never);
+  const newCosts: LCost[] = costs.map((c) => ({ id: String(c.id), vehicle_id: String(c.vehicle_id ?? ""), kind: String(c.kind ?? "carburante"), amount: Number(c.amount ?? 0), date: String(c.date ?? "").slice(0, 10), km: (c.km as number) ?? null, liters: (c.liters as number) ?? null, price_per_liter: (c.price_per_liter as number) ?? null, notes: String(c.notes ?? "") }));
+  await storage.setItem(COSTS, [...oldCosts.filter((o) => !newCosts.some((n) => n.id === o.id)), ...newCosts] as never);
+  // segno come "già caricati" solo gli elenchi presenti nel file, senza perdere i segni esistenti
+  if (suppliers.length) await markSeeded("suppliers");
+  if (costs.length) await markSeeded("costs-all");
 }
 
 function supOut(s: LSupplier, parts: LPart[]) {
@@ -124,10 +134,19 @@ function cleanCost(b: Record<string, unknown>, vehicle_id: string, id: string): 
 export async function handleExtra(method: string, seg: string[], q: URLSearchParams, body: Record<string, unknown> | null, parts: LPart[], vans: { id: string; name: string; plate?: string }[]): Promise<unknown> {
   if (seg[0] === "suppliers" && seg.length <= 2) {
     let list = await getSup();
-    if (!list.length) {
+    {
+      // prima volta con server: unisco i suoi fornitori a quelli già sul telefono (anche se creati da una scansione)
       const srv = await seed<Record<string, unknown>[]>("suppliers", "/api/suppliers");
       if (srv?.length) {
-        list = srv.filter((s) => s.saved !== false).map((s) => cleanSup(s));
+        const fromSrv: LSupplier[] = [];
+        for (const x of srv.filter((y) => y.saved !== false)) {
+          try {
+            fromSrv.push(cleanSup(x));
+          } catch {
+            // voce senza nome: la salto
+          }
+        }
+        list = [...fromSrv.filter((a) => !list.some((b) => b.key === a.key)), ...list];
         await storage.setItem(SUP, list as never);
       }
     }
@@ -159,7 +178,23 @@ export async function handleExtra(method: string, seg: string[], q: URLSearchPar
     }
   }
 
-  if (seg[0] === "vehicles" && seg[1] && seg[2] === "costs") {
+  // riepilogo costi flotta: tutti i mezzi con i rifornimenti/costi salvati sul telefono
+  if (seg[0] === "vehicles" && seg[1] === "costs" && !seg[2] && method === "GET") {
+    const year = Number(q.get("year") ?? new Date().getFullYear());
+    const cachedV = ((await storage.getItem("cache:/api/vehicles", null as never)) as { id: string; name: string; plate?: string }[] | null) ?? [];
+    const all = [...vans, ...cachedV.filter((v) => !vans.some((x) => x.id === v.id))];
+    const out: Record<string, unknown>[] = [];
+    const years = new Set<number>([year]);
+    for (const v of all) {
+      const sum = (await handleExtra("GET", ["vehicles", v.id, "costs"], new URLSearchParams({ year: String(year) }), null, parts, all)) as { total: number; years: number[] };
+      sum.years.forEach((y) => years.add(y));
+      out.push(sum);
+    }
+    out.sort((a, b) => Number(b.total) - Number(a.total));
+    return { year, vehicles: out, total: Math.round(out.reduce((a, x) => a + Number(x.total), 0) * 100) / 100, years: [...years].sort((a, b) => b - a) };
+  }
+
+  if (seg[0] === "vehicles" && seg[1] && seg[1] !== "costs" && seg[2] === "costs") {
     const vid = seg[1];
     await seedCosts(vid); // prima di tutto (anche prima di un salvataggio): unisco lo storico del server
     let list = await getCosts();

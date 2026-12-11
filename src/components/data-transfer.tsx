@@ -6,16 +6,29 @@ import * as Sharing from "expo-sharing";
 import { useState } from "react";
 import { Platform, Text, View } from "react-native";
 
-import { api, ApiError } from "@/src/lib/api";
+import { queryClient } from "@/src/query-client";
 import { storage } from "@/src/utils/storage";
 import { exportPhotoFiles, importPhotoFiles, PHOTO_KEYS, resetPhotoCache } from "@/src/local/photos";
-import { restoreServerDumpLocally } from "@/src/local/restore";
-import { Button, Card, Input, MaterialCommunityIcons } from "@/src/components/ui";
+import { localDump, restoreServerDumpLocally } from "@/src/local/restore";
+import { Button, Card, Chip, Input, MaterialCommunityIcons } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fontSizes, useTheme } from "@/src/theme";
 
 const WH = "local_warehouse_db_v1";
 // dati che vivono solo sul telefono (foto comprese: i file viaggiano dentro il backup)
+// unione dei dati del telefono (foto, trattori, lavorazioni…): il file aggiunge/aggiorna, non cancella
+async function mergeLocal(k: string, v: unknown): Promise<unknown> {
+  const cur = (await storage.getItem(k, null as never)) as unknown;
+  if (Array.isArray(cur) && Array.isArray(v)) {
+    const key = (x: unknown) => (x && typeof x === "object" && "id" in x ? String((x as { id: unknown }).id) : JSON.stringify(x));
+    const m = new Map((cur as unknown[]).map((x) => [key(x), x]));
+    for (const x of v) m.set(key(x), x);
+    return [...m.values()];
+  }
+  if (cur && v && typeof cur === "object" && typeof v === "object" && !Array.isArray(cur)) return { ...(cur as object), ...(v as object) };
+  return v ?? cur;
+}
+
 const LOCAL_KEYS = [...PHOTO_KEYS, "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
 
 interface BackupFile {
@@ -77,17 +90,14 @@ export function DataTransfer() {
   const [busy, setBusy] = useState<"export" | "import" | null>(null);
   const [file, setFile] = useState<BackupFile | null>(null);
   const [word, setWord] = useState("");
+  const [mode, setMode] = useState<"unisci" | "sostituisci">("unisci");
+  const [more, setMore] = useState<BackupFile[]>([]); // altri file da unire insieme
 
   const doExport = async () => {
     setBusy("export");
     try {
-      let server: BackupFile["server"] = null;
-      try {
-        server = await api.get<Record<string, unknown[]>>("/api/backup/export");
-      } catch (e) {
-        if (!(e instanceof ApiError && e.status === 0)) throw e;
-        toast.show("Senza rete: salvo solo i dati del telefono", "error");
-      }
+      // offline-first: il file contiene i dati di QUESTO telefono (magazzino, clienti, lavori, fornitori, gasolio…)
+      const server: BackupFile["server"] = await localDump();
       const local = await readLocal();
       const photo_files = await exportPhotoFiles(photoRefs(local));
       const data: BackupFile = { app: "dieseltech", version: 1, created_at: new Date().toISOString(), server, local, photo_files };
@@ -104,13 +114,20 @@ export function DataTransfer() {
 
   const pick = async () => {
     try {
-      const r = await DocumentPicker.getDocumentAsync({ type: ["application/json", "*/*"], copyToCacheDirectory: true, multiple: false });
+      const r = await DocumentPicker.getDocumentAsync({ type: ["application/json", "*/*"], copyToCacheDirectory: true, multiple: true });
       if (r.canceled || !r.assets?.[0]) return;
-      const uri = r.assets[0].uri;
-      const text = Platform.OS === "web" ? await (await fetch(uri)).text() : await FS.readAsStringAsync(uri);
-      const data = JSON.parse(text) as BackupFile;
-      if (data?.app !== "dieseltech" || !data.local) throw new Error("Questo non è un file di backup dell'officina");
-      setFile(data);
+      // anche più file insieme (es. JSON di telefono e tablet): vengono uniti uno dopo l'altro
+      const list: BackupFile[] = [];
+      for (const a of r.assets) {
+        const text = Platform.OS === "web" ? await (await fetch(a.uri)).text() : await FS.readAsStringAsync(a.uri);
+        const data = JSON.parse(text) as BackupFile;
+        if (data?.app !== "dieseltech" || !data.local) throw new Error(`${a.name ?? "File"}: non è un file di backup dell'officina`);
+        list.push(data);
+      }
+      list.sort((a, b) => a.created_at.localeCompare(b.created_at)); // dal più vecchio al più recente
+      setFile(list[list.length - 1]);
+      setMore(list.slice(0, -1));
+      if (list.length > 1) setMode("unisci");
       setWord("");
     } catch (e) {
       toast.show(e instanceof Error ? e.message : "File non leggibile", "error");
@@ -121,29 +138,47 @@ export function DataTransfer() {
     if (!file) return;
     setBusy("import");
     try {
+      const merge = mode === "unisci";
+      const totals = { nuovi_ricambi: 0, nuovi_lavori: 0, tenuti: 0 };
       let note = "";
-      if (file.server) {
-        try {
-          await api.post("/api/backup/import", { confirm: word, data: file.server });
-          // dopo il ripristino sul server il magazzino del telefono si ricopia da lì alla prossima apertura
-        } catch (e) {
-          if (!(e instanceof ApiError && e.status === 0)) throw e;
-          // senza rete o senza server: tutto nella memoria del telefono
-          const n = await restoreServerDumpLocally(file.server);
-          note = ` (sul telefono: ${n.ricambi} ricambi, ${n.clienti} clienti, ${n.lavori} lavori)`;
+      for (const f of merge ? [...more, file] : [file]) {
+        const r = await applyOne(f, merge);
+        if (r) {
+          totals.nuovi_ricambi += r.nuovi_ricambi;
+          totals.nuovi_lavori += r.nuovi_lavori;
+          totals.tenuti += r.piu_recenti_tenuti;
+          note = merge ? ` · ${totals.nuovi_ricambi} ricambi nuovi, ${totals.nuovi_lavori} lavori nuovi, ${totals.tenuti} voci più recenti del telefono tenute, nessun doppione` : ` · ${r.ricambi} ricambi, ${r.clienti} clienti, ${r.lavori} lavori`;
         }
       }
-      const local = { ...file.local };
-      mapRefs(local, await importPhotoFiles(file.photo_files ?? {})); // foto nella cartella permanente di questo telefono
-      for (const [k, v] of Object.entries(local)) await storage.setItem(k, v as never);
       resetPhotoCache();
       setFile(null);
-      toast.show(`Dati importati${note}: chiudi e riapri l'app per vederli tutti`);
-      if (Platform.OS === "web") setTimeout(() => window.location.reload(), 1500);
+      setMore([]);
+      toast.show(`${merge ? `Dati uniti${more.length ? ` (${more.length + 1} file)` : ""}` : "Dati sostituiti"}${note}`);
+      void queryClient.invalidateQueries();
+      if (Platform.OS === "web") setTimeout(() => window.location.reload(), 2500);
     } catch (e) {
       toast.show(e instanceof Error ? e.message : "Importazione non riuscita", "error");
     } finally {
       setBusy(null);
+    }
+  };
+
+  // applica un file: dati dell'officina + dati del telefono + foto
+  const applyOne = async (file: BackupFile, merge: boolean) => {
+    {
+      let n: Awaited<ReturnType<typeof restoreServerDumpLocally>> | null = null;
+      if (file.server) {
+        // sempre sul telefono (offline-first): niente server
+        n = await restoreServerDumpLocally(file.server, merge);
+      }
+      const local = { ...file.local };
+      mapRefs(local, await importPhotoFiles(file.photo_files ?? {})); // foto nella cartella permanente di questo telefono
+      for (const [k, v] of Object.entries(local)) {
+        // il magazzino del file è già stato unito sopra (con i dati del server): non lo riscrivo, eviterei doppioni
+        if (file.server && k.startsWith(`${WH}:`)) continue;
+        await storage.setItem(k, (merge ? await mergeLocal(k, v) : v) as never);
+      }
+      return n;
     }
   };
 
@@ -158,16 +193,33 @@ export function DataTransfer() {
         Un solo file con clienti, lavori (anche in sospeso), magazzino e furgone, fatture, spese, cassa, trattori, lista &quot;da rimettere nel furgone&quot; e foto di prodotti e interventi. Mandalo con WhatsApp, Drive o email e importalo sull&apos;altro telefono o tablet: le foto vengono rimesse nella sua memoria permanente.
       </Text>
       <Button label="Esporta tutti i dati" icon="export-variant" onPress={doExport} loading={busy === "export"} testID="transfer-export" />
-      <Button label="Importa da file" icon="file-import-outline" variant="secondary" onPress={pick} testID="transfer-pick" />
+      <Button label="Importa / unisci file JSON" icon="file-import-outline" variant="secondary" onPress={pick} testID="transfer-pick" />
+      <View style={styles.sync} testID="device-sync">
+        <Text style={styles.syncTitle}>Allinea dispositivi (quando serve)</Text>
+        <Text style={styles.sub}>
+          1. Sul telefono: &quot;Esporta tutti i dati&quot; e scegli Quick Share (Condivisione nelle vicinanze): passa via Wi-Fi in pochi secondi, senza internet.{"\n"}2. Sul tablet: &quot;Importa / unisci file JSON&quot;, scegli il file ricevuto (anche più file insieme) e premi &quot;Conferma e unisci/aggiorna&quot;.{"\n"}Vince sempre la modifica più recente, senza doppioni.
+        </Text>
+      </View>
       {file ? (
         <View style={{ gap: spacing.sm }} testID="transfer-confirm">
-          <Text style={[styles.sub, { color: colors.error }]}>
-            File del {new Date(file.created_at).toLocaleString("it-IT")}: {count} record dell&apos;officina, {Object.keys(file.photo_files ?? {}).length} foto. I dati attuali verranno SOSTITUITI (con rete salvo prima un backup di sicurezza sul server; senza rete i dati vanno solo su questo telefono). Scrivi RIPRISTINA per confermare.
+          <Text style={styles.sub}>
+            {more.length ? `${more.length + 1} file da unire, il più recente ` : "File "}del {new Date(file.created_at).toLocaleString("it-IT")}: {count} record dell&apos;officina, {Object.keys(file.photo_files ?? {}).length} foto.
           </Text>
-          <Input value={word} onChangeText={setWord} autoCapitalize="characters" placeholder="RIPRISTINA" testID="transfer-word" />
           <View style={styles.row}>
-            <Button label="Annulla" variant="ghost" onPress={() => setFile(null)} style={{ flex: 1 }} testID="transfer-cancel" />
-            <Button label="Importa" variant="danger" disabled={file.server ? word.trim().toUpperCase() !== "RIPRISTINA" : false} loading={busy === "import"} onPress={doImport} style={{ flex: 1 }} testID="transfer-import" />
+            <Chip label="Unisci (senza doppioni)" selected={mode === "unisci"} onPress={() => setMode("unisci")} testID="transfer-mode-merge" />
+            <Chip label="Sostituisci tutto" selected={mode === "sostituisci"} onPress={() => setMode("sostituisci")} testID="transfer-mode-replace" />
+          </View>
+          {mode === "unisci" ? (
+            <Text style={styles.sub}>Aggiorno le voci già presenti e aggiungo quelle nuove. Niente viene cancellato da questo telefono.</Text>
+          ) : (
+            <>
+              <Text style={[styles.sub, { color: colors.error }]}>I dati di questo telefono verranno SOSTITUITI da quelli del file. Scrivi RIPRISTINA per confermare.</Text>
+              <Input value={word} onChangeText={setWord} autoCapitalize="characters" placeholder="RIPRISTINA" testID="transfer-word" />
+            </>
+          )}
+          <View style={styles.row}>
+            <Button label="Annulla" variant="ghost" onPress={() => { setFile(null); setMore([]); }} style={{ flex: 1 }} testID="transfer-cancel" />
+            <Button label={mode === "unisci" ? "Conferma e unisci/aggiorna" : "Sostituisci"} variant={mode === "unisci" ? "primary" : "danger"} disabled={mode === "sostituisci" && word.trim().toUpperCase() !== "RIPRISTINA"} loading={busy === "import"} onPress={doImport} style={{ flex: 1 }} testID="transfer-import" />
           </View>
         </View>
       ) : null}
@@ -179,4 +231,6 @@ const useStyles = makeStyles((c) => ({
   row: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   title: { color: c.onSurface, fontSize: fontSizes.lg, fontWeight: "700" },
   sub: { color: c.muted, fontSize: fontSizes.sm },
+  sync: { gap: spacing.xs, padding: spacing.md, borderRadius: 12, backgroundColor: c.surfaceTertiary },
+  syncTitle: { color: c.onSurface, fontSize: fontSizes.base, fontWeight: "700" },
 }));

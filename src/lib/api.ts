@@ -90,10 +90,31 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
   try {
     return await requestNow<T>(path, init, method);
   } catch (e) {
-    if (queueable && e instanceof ApiError && e.status === 0) return (await O.enqueue(method, path, bodyObj(), currentUser)) as T;
+    if (queueable && unreachable(e)) return (await O.enqueue(method, path, bodyObj(), currentUser)) as T;
     throw e;
   }
 }
+
+const MERGED_LISTS = ["/api/jobs", "/api/customers", "/api/invoices", "/api/vehicles"];
+const ts = (x: Record<string, unknown> | undefined) => {
+  const t = Date.parse(String(x?.updated_at ?? x?.created_at ?? ""));
+  return isNaN(t) ? 0 : t;
+};
+// unisce la lista del server con i record uniti da file: quelli assenti sul server o più recenti restano
+async function keepMerged(path: string, server: Record<string, unknown>[]) {
+  const cached = ((await storage.getItem(`cache:${path}`, null as never)) as Record<string, unknown>[] | null) ?? [];
+  const merged = cached.filter((c) => c._merged);
+  if (!merged.length) return server;
+  const byId = new Map(server.map((s) => [String(s.id), s]));
+  for (const m of merged) {
+    const s = byId.get(String(m.id));
+    if (!s || ts(m) > ts(s)) byId.set(String(m.id), m);
+  }
+  return [...byId.values()];
+}
+
+// server assente, spento o non configurato (senza chiave / errori del server): si lavora con i dati del telefono
+const unreachable = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.status === 401 || e.status >= 500);
 
 async function requestNow<T>(path: string, init: RequestInit, method: string): Promise<T> {
   const local = await localFirst<T>(path, init);
@@ -106,13 +127,30 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
     }
     // copia per l'uso senza rete (non le ricerche né la copia del magazzino)
     if (method === "GET" && !/[?&]search=./.test(path) && !path.startsWith("/api/offline/") && !path.startsWith("/api/export/")) {
+      // record arrivati da un altro dispositivo (unione JSON): restano anche quando il server risponde
+      if (MERGED_LISTS.includes(path) && Array.isArray(value)) {
+        const kept = await keepMerged(path, value as Record<string, unknown>[]);
+        storage.setItem(`cache:${path}`, kept as never).catch(() => {});
+        O.rememberCache(path).catch(() => {});
+        return kept as T;
+      }
+      // scheda singola (lavoro/cliente) unita da file e più recente di quella del server: tengo quella
+      if (/^\/api\/(jobs|customers)\/[^/?]+$/.test(path) && value && typeof value === "object") {
+        const c = (await storage.getItem(`cache:${path}`, null as never)) as Record<string, unknown> | null;
+        if (c?._merged && ts(c) > ts(value as Record<string, unknown>)) return c as T;
+      }
       storage.setItem(`cache:${path}`, value as never).catch(() => {});
       O.rememberCache(path).catch(() => {});
     }
     return value;
   } catch (e) {
+    // lavoro/cliente arrivato da un altro dispositivo e non ancora sul server: uso la copia del telefono
+    if (method === "GET" && e instanceof ApiError && (e.status === 400 || e.status === 404) && /^\/api\/(jobs|customers)\/[^/?]+$/.test(path)) {
+      const c = (await storage.getItem(`cache:${path}`, null as never)) as (T & { _merged?: boolean }) | null;
+      if (c?._merged) return c;
+    }
     // senza rete: per le letture uso l'ultima copia salvata sul telefono
-    if (method === "GET" && e instanceof ApiError && e.status === 0) {
+    if (method === "GET" && unreachable(e)) {
       // Home e Lavori sul campo: i lavori in sospeso vengono dagli stessi lavori salvati visibili in "Lavori"
       if (path === "/api/stats/dashboard") return (await O.offlineDashboard()) as T;
       const cached = (await storage.getItem(`cache:${path}`, null as never)) as T | null;

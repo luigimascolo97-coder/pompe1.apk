@@ -61,7 +61,8 @@ export function SyncBanner({ auto = false }: { auto?: boolean }) {
     };
   }, [auto, refresh, send]);
 
-  if (!pending && !errors.length) return null;
+  // senza server configurato tutto vive sul telefono: niente avvisi di invio
+  if ((!pending && !errors.length) || !process.env.EXPO_PUBLIC_BACKEND_URL) return null;
   return (
     <Card testID="sync-banner" style={{ gap: spacing.sm }}>
       {pending ? (
@@ -71,7 +72,7 @@ export function SyncBanner({ auto = false }: { auto?: boolean }) {
             <Text style={styles.title} testID="sync-pending-count">
               {pending === 1 ? "1 modifica da inviare" : `${pending} modifiche da inviare`}
             </Text>
-            <Text style={styles.sub}>Salvate sul telefono: partono appena torna la rete</Text>
+            <Text style={styles.sub}>Già salvate e visibili sul telefono · copia al server quando è raggiungibile</Text>
           </View>
           <Button label="Invia" size="sm" loading={busy} onPress={() => send(true)} testID="sync-send-now" />
         </View>
