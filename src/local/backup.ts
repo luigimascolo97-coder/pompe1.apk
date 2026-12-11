@@ -8,7 +8,7 @@ import { getPrefs } from "@/src/lib/prefs";
 import { myTractors } from "@/src/local/tractors";
 
 const WH = "local_warehouse_db_v1";
-export const LOCAL_KEYS = [...PHOTO_KEYS, "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
+export const LOCAL_KEYS = [...PHOTO_KEYS, "fleet_vehicles_v1", "techdocs_v1", "fault_memory_v1", "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
 
 export interface BackupFile {
   app: "dieseltech";
@@ -40,7 +40,8 @@ function photoRefs(local: Record<string, unknown>): string[] {
   const parts = Object.values((local.part_photos_v1 as Record<string, string>) ?? {});
   const jobs = Object.values((local.job_photos_v1 as Record<string, string[]>) ?? {}).flat();
   const draft = (local.field_draft_v1 as { photos?: string[] } | null)?.photos ?? [];
-  return [...parts, ...jobs, ...draft].filter((x) => typeof x === "string");
+  const tech = ((local.techdocs_v1 as { files?: { ref: string; mime: string }[] }[] | null) ?? []).flatMap((d) => (d.files ?? []).filter((f) => f.mime?.startsWith("image/")).map((f) => f.ref));
+  return [...parts, ...jobs, ...draft, ...tech].filter((x) => typeof x === "string");
 }
 
 function mapRefs(local: Record<string, unknown>, fn: (r: string) => string) {
@@ -50,6 +51,8 @@ function mapRefs(local: Record<string, unknown>, fn: (r: string) => string) {
   if (jm) local.job_photos_v1 = Object.fromEntries(Object.entries(jm).map(([k, v]) => [k, (v ?? []).map(fn)]));
   const dr = local.field_draft_v1 as { photos?: string[] } | null | undefined;
   if (dr?.photos) local.field_draft_v1 = { ...dr, photos: dr.photos.map(fn) };
+  const td = local.techdocs_v1 as { files?: { ref: string; mime: string }[] }[] | undefined;
+  if (Array.isArray(td)) local.techdocs_v1 = td.map((d) => ({ ...d, files: (d.files ?? []).map((f) => (f.mime?.startsWith("image/") ? { ...f, ref: fn(f.ref) } : f)) }));
 }
 
 async function readLocal(): Promise<Record<string, unknown>> {

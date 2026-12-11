@@ -5,6 +5,7 @@ import * as L from "@/src/local/warehouse";
 import { localEnabled } from "@/src/local/store";
 import * as O from "@/src/local/outbox";
 import { findFaultsLocal, syncFaultMemory } from "@/src/local/faults";
+import { deleteVehicleLocal, getVehicleLocal, saveVehicleLocal, withLocalVehicles } from "@/src/local/fleet";
 
 const API = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -92,6 +93,34 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
       }
     }
     return (await findFaultsLocal(q.get("plate") ?? "", q.get("search") ?? "", q.get("exclude") ?? "")) as T;
+  }
+  // flotta: aggiunta e modifica veicoli sempre possibili (senza server restano sul telefono)
+  const vm = path.match(/^\/api\/vehicles(?:\/([^/?]+))?$/);
+  if (vm && vm[1] !== "costs" && (method === "POST" && !vm[1] || method === "PATCH" && vm[1])) {
+    if (API && !vm[1]?.startsWith("veh_")) {
+      try {
+        const r = await requestNow<Record<string, unknown>>(path, init, method);
+        if (r?.id) await saveVehicleLocal(String(r.id), r, true);
+        return r as T;
+      } catch (e) {
+        if (!(unreachable(e) || (e instanceof ApiError && e.status === 404))) throw e;
+      }
+    }
+    return (await saveVehicleLocal(vm[1] ?? null, bodyObj() ?? {})) as T;
+  }
+  if (vm?.[1]?.startsWith("veh_") && method === "DELETE") return (await deleteVehicleLocal(vm[1])) as T;
+  if (vm && !vm[1] && method === "GET") {
+    let base: Record<string, unknown>[];
+    try {
+      base = await requestNow<Record<string, unknown>[]>(path, init, method);
+    } catch {
+      base = (await L.localVans()) as unknown as Record<string, unknown>[];
+    }
+    return (await withLocalVehicles(base)) as T;
+  }
+  if (vm?.[1] && vm[1] !== "costs" && method === "GET" && (!API || vm[1].startsWith("veh_"))) {
+    const v = await getVehicleLocal(vm[1]);
+    if (v) return v as T;
   }
   // nessun server configurato: lavori, clienti, fatture e spese vivono solo sul telefono (salvataggio definitivo, niente coda)
   if (queueable && !API && !path.startsWith("/api/cash/")) {

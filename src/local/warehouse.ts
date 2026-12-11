@@ -1,5 +1,6 @@
 // Endpoint del magazzino eseguiti sul telefono: stesse risposte del server, così le schermate non cambiano.
 
+import { fleetDetails } from "@/src/local/fleet";
 import { db, newId, nowIso, save, type Doc, type LPart } from "@/src/local/store";
 import { ensureLocalSupplier, handleExtra } from "@/src/local/extra";
 
@@ -186,7 +187,8 @@ function cleanAlt(list: unknown, main: string) {
 // furgoni salvati sul telefono (per aprire il magazzino senza server)
 export async function localVans() {
   const d = await db();
-  return d.vans.map((v) => ({ id: v.id, name: v.name, plate: v.plate ?? "", kind: "furgone", km: null, renewals: [] }));
+  const det = await fleetDetails();
+  return d.vans.map((v) => ({ kind: "furgone", km: null, renewals: [], ...(det.get(v.id) ?? {}), id: v.id, name: v.name, plate: v.plate ?? "" }));
 }
 
 // restituisce undefined se l'endpoint non è del magazzino (va al server)

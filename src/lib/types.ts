@@ -42,6 +42,7 @@ export interface Job {
   description: string;
   scheduled_date: string | null;
   priority: JobPriority | string;
+  to_invoice?: boolean | null; // promemoria Da fatturare / Non da fatturare
   price: number;
   notes: string;
   status: JobStatus | string;

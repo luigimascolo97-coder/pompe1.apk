@@ -5,6 +5,7 @@ import { api } from "@/src/lib/api";
 import { officinaMatch } from "@/src/local/warehouse";
 import { syncFaultMemory } from "@/src/local/faults";
 import { myTractors, upsertTractor } from "@/src/local/tractors";
+import { saveTech, techIndexForAi, TECH_CATEGORIES } from "@/src/local/techdocs";
 import { CATEGORIES, classify, NO_WAREHOUSE, type Category } from "@/src/lib/finance";
 
 export interface AiAction {
@@ -47,10 +48,12 @@ export async function buildDataContext(): Promise<string> {
     safe(syncFaultMemory(), []),
     safe(myTractors(), []),
   ]);
+  const tech = await safe(techIndexForAi(), [] as Record<string, unknown>[]);
   const ctx = {
     magazzino_officina: (Array.isArray(parts) ? parts : []).slice(0, 400).map((p) => ({ id: p.id, nome: p.name, codice: p.code, qta: p.quantity, acquisto: p.purchase_price, vendita: p.sale_price, fornitore: p.supplier, min: p.min_stock })),
     fornitori: (Array.isArray(suppliers) ? suppliers : []).slice(0, 100).map((x) => ({ nome: x.name, tel: x.phone })),
-    mezzi: (Array.isArray(vehicles) ? vehicles : []).slice(0, 50).map((v) => ({ id: v.id, nome: v.name, targa: v.plate })),
+    mezzi_flotta_furgoni: (Array.isArray(vehicles) ? vehicles : []).slice(0, 50).map((v) => ({ id: v.id, nome: v.name, targa: v.plate, marca: v.brand, modello: v.model, km: v.km, note: s(v.notes).slice(0, 200) })),
+    archivio_tecnico_tarature_e_teoria: tech,
     lavori: (Array.isArray(jobs) ? jobs : []).slice(0, 80).map((j) => ({ id: j.id, cliente: j.customer_name, mezzo: j.vehicle, targa: j.plate, descrizione: s(j.description).slice(0, 120), stato: j.status, priorita: j.priority, prezzo: j.price, data: j.scheduled_date })),
     guasti_e_soluzioni: (faults ?? []).slice(0, 80).map((f) => ({ mezzo: f.vehicle, targa: f.plate, pompa: f.pump_code, difetto: f.fault.slice(0, 200), codici: f.error_codes, soluzione: f.solution.slice(0, 200), data: f.date })),
     archivio_mezzi_trattori: (tractors ?? []).filter((t) => !t.seed).slice(0, 80).map((t) => ({ nome: t.name, targa: t.plate, pompa: t.pump })),
@@ -75,6 +78,9 @@ NON diventano MAI articoli di magazzino (niente materia energia, oneri, accise, 
 Ricambisti e ferramenta con materiale tecnico: righe in "articoli" (carico Magazzino Officina) e il sistema registra anche l'uscita "Ricambi & Ferramenta".
 SE L'IMMAGINE È AMBIGUA, poco leggibile o con più destinazioni possibili, NON indovinare e NON proporre azioni: fai UNA domanda breve e metti nel blocco
 "scelte": ["Carico Magazzino Officina","Spesa / Fattura da pagare","Entrata / Fattura emessa","Mezzo / Flotta"] (o le scelte pertinenti, max 5).
+TEORIA E TARATURE: per domande su pompe, iniettori e tarature usa "archivio_tecnico_tarature_e_teoria" e "guasti_e_soluzioni"; cita la scheda usata
+e dì chiaramente "non è presente nei file caricati" quando un dato non c'è (puoi aggiungere conoscenza generale, separandola).
+Foto di vecchie slide di taratura o pagine tecniche: proponi "nuova_scheda_tecnica"; tra le scelte rapide usa anche "Taratura storica / Teoria".
 GUASTI: se l'utente chiede di un difetto, codice centralina o mezzo, cerca prima in "guasti_e_soluzioni" e cita i casi già risolti (mezzo, difetto, soluzione).
 Quando leggi una fattura, un DDT, una nota o un testo con articoli, oppure quando l'utente ti chiede di aggiungere/modificare dati,
 NON dire mai che hai salvato qualcosa: tu proponi soltanto, l'utente conferma con un tasto. Aggiungi alla FINE della risposta un unico blocco:
@@ -100,7 +106,11 @@ Tipi di azione e dati (usa gli id presenti nei dati quando modifichi):
 - "segna_pagata": {"expense_id"}   - "incassa_fattura": {"invoice_id"}
 - "trasferisci_furgone": {"part_id","vehicle_id","quantita"} (dal Magazzino Officina al furgone; crea la voce sul furgone se manca)
 - "rettifica_giacenza": {"part_id","quantita"} (nuova giacenza reale)
-- "nuovo_mezzo": {"nome","targa"?,"pompa"?} (archivio mezzi/trattori)
+- "nuovo_mezzo": {"nome","targa"?,"pompa"?} (archivio mezzi/trattori dei clienti)
+- "nuovo_veicolo": {"nome","targa"?,"marca"?,"modello"?,"km"?,"note"?} (flotta / furgoni dell'officina)
+- "modifica_veicolo": {"vehicle_id","nome"?,"targa"?,"marca"?,"modello"?,"km"?,"note"?}
+- "modifica_lavoro" accetta anche "da_fatturare" (true|false: solo promemoria, nessuna fattura emessa)
+- "nuova_scheda_tecnica": {"tipo":"storica|teoria","categoria" (${TECH_CATEGORIES.join(" | ")}),"titolo","codice_pompa"?,"marca"?,"anno"?,"valori"?,"testo"?,"allega_foto":true} (l'immagine inviata viene allegata)
 Ometti il blocco se non ci sono articoli né azioni. Non inventare id, prezzi o codici.`;
 
 // estrae il blocco ```azioni``` dalla risposta
@@ -239,6 +249,16 @@ async function describe(type: string, d: Rec): Promise<AiAction | null> {
       const p = await part();
       return p && d.quantita != null ? mk(`Rettifica giacenza ${s(p.name)}: ${num(p.quantity)} → ${num(d.quantita)} pz`) : null;
     }
+    case "nuovo_veicolo":
+      return s(d.nome) ? mk(`Nuovo veicolo in flotta: ${s(d.nome)}${s(d.targa) ? ` (${s(d.targa)})` : ""}${s(d.modello) ? ` · ${s(d.marca)} ${s(d.modello)}` : ""}`) : null;
+    case "modifica_veicolo": {
+      const v = ((await safe(api.get<Rec[]>("/api/vehicles"), [])) ?? []).find((x) => x.id === d.vehicle_id);
+      if (!v) return null;
+      const f = Object.entries(d).filter(([k]) => k !== "vehicle_id").map(([k, val]) => `${k}: ${s(val)}`);
+      return f.length ? mk(`Modifica ${s(v.name)} · ${f.join(", ")}`) : null;
+    }
+    case "nuova_scheda_tecnica":
+      return s(d.titolo) || s(d.codice_pompa) ? mk(`${s(d.tipo) === "teoria" ? "Documento teoria" : "Taratura storica"}: ${s(d.titolo) || s(d.codice_pompa)}${s(d.anno) ? ` (${s(d.anno)})` : ""}${s(d.valori) ? ` · ${s(d.valori).split("\n").length} valori` : ""}${d.allega_foto ? " · con foto" : ""}`) : null;
     case "nuovo_mezzo":
       return s(d.nome) ? mk(`Nuovo mezzo in archivio: ${s(d.nome)}${s(d.targa) ? ` (${s(d.targa)})` : ""}${s(d.pompa) ? ` · pompa ${s(d.pompa)}` : ""}`) : null;
     case "rifornimento": {
@@ -293,6 +313,7 @@ export async function runActions(actions: AiAction[]): Promise<{ id: string; ok:
         if (d.note != null) b.notes = s(d.note);
         if (d.descrizione != null) b.description = s(d.descrizione);
         if (d.data != null) b.scheduled_date = s(d.data);
+        if (d.da_fatturare != null) b.to_invoice = d.da_fatturare === true || s(d.da_fatturare) === "true";
         if (d.priorita != null) b.priority = s(d.priorita) === "media" ? "normale" : s(d.priorita);
         if (d.difetto != null) b.fault = s(d.difetto);
         if (d.soluzione != null) b.solution = s(d.soluzione);
@@ -322,6 +343,22 @@ export async function runActions(actions: AiAction[]): Promise<{ id: string; ok:
       } else if (a.type === "rettifica_giacenza") {
         await api.patch(`/api/parts/${s(d.part_id)}`, { quantity: num(d.quantita) });
         message = "Giacenza rettificata";
+      } else if (a.type === "nuovo_veicolo" || a.type === "modifica_veicolo") {
+        const b: Rec = {};
+        if (d.nome != null) b.name = s(d.nome);
+        if (d.targa != null) b.plate = s(d.targa);
+        if (d.marca != null) b.brand = s(d.marca);
+        if (d.modello != null) b.model = s(d.modello);
+        if (d.km != null) b.km = num(d.km);
+        if (d.note != null) b.notes = s(d.note);
+        if (a.type === "nuovo_veicolo") await api.post("/api/vehicles", b);
+        else await api.patch(`/api/vehicles/${s(d.vehicle_id)}`, b);
+        message = a.type === "nuovo_veicolo" ? "Veicolo aggiunto" : "Veicolo aggiornato";
+      } else if (a.type === "nuova_scheda_tecnica") {
+        const img = s(d._image);
+        const cat = (TECH_CATEGORIES as readonly string[]).includes(s(d.categoria)) ? s(d.categoria) : s(d.tipo) === "teoria" ? "Pompe" : "Slide storiche";
+        await saveTech({ kind: s(d.tipo) === "teoria" ? "teoria" : "storica", category: cat as (typeof TECH_CATEGORIES)[number], title: s(d.titolo), pump_code: s(d.codice_pompa), brand: s(d.marca), year: s(d.anno), values: s(d.valori), text: s(d.testo), files: img && d.allega_foto ? [{ ref: img, name: "foto.jpg", mime: "image/jpeg" }] : [] });
+        message = "Scheda tecnica salvata";
       } else if (a.type === "nuovo_mezzo") {
         await upsertTractor({ name: s(d.nome), plate: s(d.targa), pump: s(d.pompa), notes: "Da Diesel AI" });
         message = "Mezzo in archivio";

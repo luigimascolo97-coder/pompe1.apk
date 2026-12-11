@@ -149,18 +149,21 @@ export async function chatLocal(threadId: string, text: string, image: { uri: st
   const mem = (await listMemory()).map((m) => `- ${m.text}`).join("\n");
   const history: Content[] = raw.slice(-20).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.content || "(allegato)" }] }));
   const isDoc = !!image && !(image.mimeType || "image/jpeg").startsWith("image/");
-  const parts: Part[] = [{ text: text || (isDoc ? "Leggi questo documento: estrai articoli, quantità, prezzi e fornitore e confrontali con il magazzino." : "Guarda questa foto e dimmi cosa vedi e cosa controllare.") }];
+  const parts: Part[] = [{ text: (text || (isDoc ? "Leggi questo documento" : "Guarda questa foto")) + (image ? "\n(Riconosci il tipo di documento, pezzo, mezzo o slide e la destinazione giusta; se è ambiguo chiedi con le scelte rapide.)" : "") }];
   if (image) parts.unshift({ inline_data: { mime_type: image.mimeType || "image/jpeg", data: await fileBase64(image.uri) } });
   const data = await buildDataContext();
   const system = `${SYSTEM}${mem ? `\nCose da ricordare sull'officina:\n${mem}` : ""}\n${ACTIONS_PROMPT}\nDATI DEL TELEFONO:\n${data}`;
   const full = await geminiGenerate([...history, { role: "user", parts }], system, signal);
   const split = splitActions(full);
+  const saved = image && !isDoc ? await keepPhoto(image.uri, "diesel-ai").catch(() => undefined) : undefined;
   const prep = await prepareActions(split.payload);
+  // schede tecniche: allego la foto inviata ora (o l'ultima della conversazione, se l'utente sta rispondendo a una domanda)
+  const lastImg = saved ?? [...raw].reverse().find((m) => m.role === "user" && m.image)?.image;
+  for (const a of prep.actions) if (a.type === "nuova_scheda_tecnica" && lastImg) a.data._image = lastImg;
   const reply = (split.text + prep.note).trim() || "Ecco le operazioni proposte.";
   if (prep.actions.length) tools.push({ tool: "modifica_dati", text: `${prep.actions.length} operazioni da confermare` });
 
   const now = new Date().toISOString();
-  const saved = image && !isDoc ? await keepPhoto(image.uri).catch(() => undefined) : undefined;
   const user: LocalMsg = { id: rid(), role: "user", content: text || (isDoc ? "Leggi questo documento" : "Guarda questa foto"), has_image: !!image && !isDoc, image: isDoc ? undefined : saved, tools: [], created_at: now };
   const message: LocalMsg = { id: rid(), role: "assistant", content: reply, has_image: false, tools, created_at: now, ...(prep.actions.length ? { actions: prep.actions, actions_status: "pending" as const } : {}), ...(prep.choices.length ? { choices: prep.choices } : {}) };
   await storage.setItem(`ai_msgs_${threadId}`, [...raw, user, message].slice(-200) as never);

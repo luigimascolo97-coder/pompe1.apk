@@ -48,10 +48,12 @@ export function photoFileName(ref: string): string | null {
 }
 
 // copia la foto scelta in un posto che non viene cancellato
-export async function keepPhoto(uri: string): Promise<string> {
+// prefix: entità e codice (es. "part-ABC123", "taratura-xyz") per un pacchetto foto ordinato e riconoscibile
+export async function keepPhoto(uri: string, prefix = ""): Promise<string> {
   if (Platform.OS === "web" || !FS.documentDirectory) return toDataUri(uri);
   await FS.makeDirectoryAsync(photoDir(), { intermediates: true }).catch(() => {});
-  const name = `${rand()}.jpg`;
+  const tag = prefix.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  const name = `${tag ? `${tag}-` : ""}${rand()}.jpg`;
   await FS.copyAsync({ from: uri, to: `${photoDir()}${name}` });
   const info = await FS.getInfoAsync(`${photoDir()}${name}`);
   if (!info.exists) throw new Error("Foto non salvata sul telefono");

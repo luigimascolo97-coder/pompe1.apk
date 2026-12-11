@@ -49,7 +49,7 @@ export function PartPhotoButton({ part, size = "md", variant = "thumb" }: { part
 
   const onPick = async (f: PickedFile) => {
     try {
-      await setPartPhoto(part, await keepPhoto(f.uri));
+      await setPartPhoto(part, await keepPhoto(f.uri, `part-${part.code || part.id}`));
       setPick(false);
       toast.show("Foto del prodotto salvata");
     } catch (e) {

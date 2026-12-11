@@ -52,6 +52,11 @@ export async function checkArchive(markup = 0.3): Promise<Issue[]> {
         id: `job-price-${j.id}`, section: "Anomalie dati", severity: "alta", title: "Lavoro completato senza importo", detail: `${who} · ${j.vehicle || ""} ${what}`.trim(), open: `/lavoro/${j.id}`,
         fix: { kind: "amount", label: "Aggiungi prezzo", preview: `Importo del lavoro di ${who}`, run: async (v) => void (await api.patch(`/api/jobs/${j.id}`, { price: v })) },
       });
+    if (["completato", "consegnato"].includes(String(j.status)) && j.to_invoice === true)
+      out.push({
+        id: `job-toinv-${j.id}`, section: "Anomalie dati", severity: "media", title: "Completato ancora segnato \"Da fatturare\"", detail: `${who} · ${what}`, open: `/lavoro/${j.id}`,
+        fix: { kind: "confirm", label: "Segna non da fatturare", preview: `Tolgo il promemoria "Da fatturare" dal lavoro di ${who} (nessuna fattura viene emessa).`, run: async () => void (await api.patch(`/api/jobs/${j.id}`, { to_invoice: false })) },
+      });
     if (!j.customer_id) out.push({ id: `job-cust-${j.id}`, section: "Anomalie dati", severity: "media", title: "Lavoro senza cliente", detail: what || "—", open: `/lavoro/${j.id}` });
     if (!String(j.vehicle ?? "").trim() && !String(j.plate ?? "").trim()) out.push({ id: `job-veh-${j.id}`, section: "Anomalie dati", severity: "bassa", title: "Lavoro senza mezzo", detail: `${who} · ${what}`, open: `/lavoro/${j.id}` });
   }
