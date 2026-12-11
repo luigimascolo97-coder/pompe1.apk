@@ -80,20 +80,62 @@ const light: ThemeColors = {
   divider: "#E5E7EB",
 };
 
+// Tecnico / Moderno: blu notte con accento ciano (strumentazione)
+const tecnico: ThemeColors = {
+  surface: "#0B1014", onSurface: "#E6F1F5", surfaceSecondary: "#121A20", onSurfaceSecondary: "#E6F1F5",
+  surfaceTertiary: "#1B262E", onSurfaceTertiary: "#FFFFFF", surfaceInverse: "#E6F1F5", onSurfaceInverse: "#0B1014", muted: "#8FA3AE",
+  brand: "#00B8D4", onBrand: "#001A1F", brandPrimary: "#00E5FF", onBrandPrimary: "#001A1F", brandSecondary: "#0097A7", onBrandSecondary: "#FFFFFF",
+  brandTertiary: "#0E3540", onBrandTertiary: "#A5F3FC", success: "#22C55E", onSuccess: "#03140A", warning: "#FBBF24", onWarning: "#1A1200",
+  error: "#F87171", onError: "#1A0505", info: "#60A5FA", onInfo: "#06101F", border: "#22313B", borderStrong: "#3B4E5A", divider: "#16222A",
+};
+
+// Alto contrasto: nero puro, bianco puro, giallo
+const contrasto: ThemeColors = {
+  surface: "#000000", onSurface: "#FFFFFF", surfaceSecondary: "#000000", onSurfaceSecondary: "#FFFFFF",
+  surfaceTertiary: "#1A1A1A", onSurfaceTertiary: "#FFFFFF", surfaceInverse: "#FFFFFF", onSurfaceInverse: "#000000", muted: "#E5E5E5",
+  brand: "#FFFF00", onBrand: "#000000", brandPrimary: "#FFFF00", onBrandPrimary: "#000000", brandSecondary: "#FFD600", onBrandSecondary: "#000000",
+  brandTertiary: "#333300", onBrandTertiary: "#FFFF00", success: "#00FF66", onSuccess: "#000000", warning: "#FFD600", onWarning: "#000000",
+  error: "#FF3B3B", onError: "#000000", info: "#66CCFF", onInfo: "#000000", border: "#FFFFFF", borderStrong: "#FFFFFF", divider: "#FFFFFF",
+};
+
 export const defaultScheme = "dark" satisfies ColorScheme;
 
-export const themes: { light?: ThemeColors; dark: ThemeColors } = { dark, light };
+export const themes: { light?: ThemeColors; dark: ThemeColors; tecnico: ThemeColors; contrasto: ThemeColors } = { dark, light, tecnico, contrasto };
 
 export function setColorScheme(scheme: ColorScheme | null) {
   Appearance.setColorScheme?.(scheme ?? "unspecified");
 }
 
-// tema scelto in Impostazioni: Scuro, Chiaro o Automatico (segue il telefono)
+// tema scelto in Impostazioni: Scuro, Chiaro, Tecnico, Alto contrasto o Automatico (segue il telefono)
 export function useTheme(): { scheme: ColorScheme; colors: ThemeColors; scale: number } {
   const system = useColorScheme();
   const { theme, uiSize } = usePrefs();
-  const scheme: ColorScheme = theme === "system" ? (system === "light" ? "light" : "dark") : theme;
-  return { scheme, colors: themes[scheme] ?? themes.dark, scale: uiSize === "large" ? 1.15 : 1 };
+  const scheme: ColorScheme = theme === "system" ? (system === "light" ? "light" : "dark") : theme === "light" ? "light" : "dark";
+  const colors = theme === "tecnico" ? tecnico : theme === "contrasto" ? contrasto : (themes[scheme] ?? dark);
+  return { scheme, colors, scale: uiSize === "large" ? 1.15 : 1 };
+}
+
+// Peso grafico: Leggero (niente ombre/animazioni), Bilanciato, Ricco (ombre morbide, micro-animazioni)
+export interface Look {
+  weight: "leggero" | "bilanciato" | "ricco";
+  motion: boolean; // animazioni attive
+  cardRadius: number;
+  shadow: ViewStyle;
+  pressed: ViewStyle; // stile alla pressione
+  duration: number; // ms per le transizioni
+}
+export function useLook(): Look {
+  const { weight, animations } = usePrefs();
+  const motion = animations && weight !== "leggero";
+  if (weight === "leggero") return { weight, motion, cardRadius: radius.sm, shadow: {}, pressed: { opacity: 0.7 }, duration: 0 };
+  if (weight === "ricco")
+    return {
+      weight, motion, cardRadius: radius.lg,
+      shadow: { shadowColor: "#000", shadowOpacity: 0.22, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 4 },
+      pressed: motion ? { opacity: 0.92, transform: [{ scale: 0.97 }] } : { opacity: 0.8 },
+      duration: motion ? 260 : 0,
+    };
+  return { weight, motion, cardRadius: radius.md, shadow: { shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 1 }, pressed: motion ? { opacity: 0.85, transform: [{ scale: 0.985 }] } : { opacity: 0.8 }, duration: motion ? 160 : 0 };
 }
 
 // "Grande (tablet/furgone)": testi e altezze dei controlli più grandi

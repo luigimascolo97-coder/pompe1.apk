@@ -31,18 +31,24 @@ async function safe<T>(p: Promise<T>, fallback: T): Promise<T> {
 
 // --- dati del telefono passati a Gemini (compatti) ---
 export async function buildDataContext(): Promise<string> {
-  const [parts, suppliers, vehicles, jobs, customers] = await Promise.all([
+  const year = new Date().getFullYear();
+  const [parts, suppliers, vehicles, jobs, customers, costs, expenses] = await Promise.all([
     safe(api.get<Rec[]>("/api/parts?warehouse=officina"), []),
     safe(api.get<Rec[]>("/api/suppliers"), []),
     safe(api.get<Rec[]>("/api/vehicles"), []),
     safe(api.get<Rec[]>("/api/jobs"), []),
     safe(api.get<Rec[]>("/api/customers"), []),
+    safe(api.get<{ vehicles?: Rec[] }>(`/api/vehicles/costs?year=${year}`), {} as { vehicles?: Rec[] }),
+    safe(api.get<{ items?: Rec[] }>("/api/expenses"), {} as { items?: Rec[] }),
   ]);
   const ctx = {
     magazzino_officina: (Array.isArray(parts) ? parts : []).slice(0, 400).map((p) => ({ id: p.id, nome: p.name, codice: p.code, qta: p.quantity, acquisto: p.purchase_price, vendita: p.sale_price, fornitore: p.supplier, min: p.min_stock })),
     fornitori: (Array.isArray(suppliers) ? suppliers : []).slice(0, 100).map((x) => ({ nome: x.name, tel: x.phone })),
     mezzi: (Array.isArray(vehicles) ? vehicles : []).slice(0, 50).map((v) => ({ id: v.id, nome: v.name, targa: v.plate })),
     lavori: (Array.isArray(jobs) ? jobs : []).slice(0, 60).map((j) => ({ id: j.id, cliente: j.customer_name, mezzo: j.vehicle, descrizione: s(j.description).slice(0, 120), stato: j.status, prezzo: j.price, data: j.scheduled_date })),
+    costi_mezzi_anno: (costs?.vehicles ?? []).map((v) => ({ mezzo: v.name, totale: v.total, gasolio: v.fuel_total, litri: v.liters, km: v.km_driven,
+      voci: ((v.items as Rec[]) ?? []).slice(0, 60).map((i) => ({ data: i.date, tipo: i.kind, importo: i.amount, litri: i.liters, km: i.km })) })),
+    spese: (expenses?.items ?? []).slice(0, 80).map((e) => ({ data: e.date, descrizione: e.description, categoria: e.category, importo: e.amount, pagata: e.paid })),
     clienti: (Array.isArray(customers) ? customers : []).slice(0, 150).map((c) => ({ id: c.id, nome: c.name, tel: c.phone })),
   };
   return JSON.stringify(ctx).slice(0, 60000);
@@ -50,7 +56,8 @@ export async function buildDataContext(): Promise<string> {
 
 export const ACTIONS_PROMPT = `
 Hai accesso in lettura ai dati dell'officina salvati sul telefono (JSON qui sotto). Puoi analizzarli, fare riepiloghi e controlli di coerenza
-(scorte sotto il minimo, prezzi di vendita più bassi dell'acquisto, codici doppi, lavori senza prezzo, ecc.).
+(scorte sotto il minimo, prezzi di vendita più bassi dell'acquisto, codici doppi, lavori senza prezzo, ecc.) e analizzare spese,
+rifornimenti e costi dei mezzi (andamento, consumi €/km e €/litro, voci anomale). Puoi proporre aggiornamenti multipli in un'unica risposta.
 Quando leggi una fattura, un DDT, una nota o un testo con articoli, oppure quando l'utente ti chiede di aggiungere/modificare dati,
 NON dire mai che hai salvato qualcosa: tu proponi soltanto, l'utente conferma con un tasto. Aggiungi alla FINE della risposta un unico blocco:
 \`\`\`azioni

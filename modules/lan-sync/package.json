@@ -1,0 +1,6 @@
+{
+  "name": "lan-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Scambio JSON tra dispositivi sulla stessa rete Wi-Fi/hotspot (UDP per trovarsi, TCP per il file). Nessun server esterno."
+}

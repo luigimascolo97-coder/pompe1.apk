@@ -28,12 +28,12 @@ function plain(v: unknown): unknown {
   return v;
 }
 
-const list = (dump: Record<string, unknown[]>, name: string) => ((dump[name] ?? []).map(plain) as Doc[]).filter((d) => !d.deleted_at);
+export const dumpList = (dump: Record<string, unknown[]>, name: string) => ((dump[name] ?? []).map(plain) as Doc[]).filter((d) => !d.deleted_at);
 
 const normKey = (p: { name?: unknown; code?: unknown }) => `${String(p.code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "")}|${String(p.code ?? "").trim() ? "" : String(p.name ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")}`;
 
 // data/ora dell'ultima modifica di un record (se c'è)
-const stamp = (x: unknown): number => {
+export const stamp = (x: unknown): number => {
   const o = (x ?? {}) as Raw;
   const t = Date.parse(String(o.updated_at ?? o.modified_at ?? o.created_at ?? o.date ?? ""));
   return isNaN(t) ? 0 : t;
@@ -64,10 +64,10 @@ async function cache(path: string, value: unknown) {
 }
 
 export async function restoreServerDumpLocally(dump: Record<string, unknown[]>, merge = false): Promise<Record<string, number>> {
-  const parts = list(dump, "parts").map((p) => ({
+  const parts = dumpList(dump, "parts").map((p) => ({
     alt_codes: [], category: "ricambi", quantity: 0, min_stock: 0, purchase_price: 0, sale_price: 0, supplier: "", location: "", code: "", vehicle_id: null, ...p,
   })) as unknown as LPart[];
-  let vehicles = list(dump, "vehicles");
+  let vehicles = dumpList(dump, "vehicles");
   const incoming = {
     parts,
     moves: (dump.stock_moves ?? []).map(plain).slice(0, 5000) as Doc[],
@@ -99,23 +99,23 @@ export async function restoreServerDumpLocally(dump: Record<string, unknown[]>, 
   await setLocalEnabled(true);
 
   const old = async <T,>(path: string) => (merge ? (((await storage.getItem(`cache:${path}`, null as never)) as T[] | null) ?? []) : []);
-  const custU = unionById(await old<Doc>("/api/customers"), list(dump, "customers"));
+  const custU = unionById(await old<Doc>("/api/customers"), dumpList(dump, "customers"));
   const customers = custU.list;
   const names = new Map(customers.map((c) => [c.id, String(c.name ?? "")]));
-  const jobsU = unionById(await old<Doc>("/api/jobs"), list(dump, "jobs").map((j) => ({ customer_name: names.get(String(j.customer_id)) ?? "", parts: [], ...j })));
+  const jobsU = unionById(await old<Doc>("/api/jobs"), dumpList(dump, "jobs").map((j) => ({ customer_name: names.get(String(j.customer_id)) ?? "", parts: [], ...j })));
   const jobs = jobsU.list;
   vehicles = unionById(await old<Doc>("/api/vehicles"), vehicles).list;
   await cache("/api/customers", customers);
   await cache("/api/vehicles", vehicles);
   await cache("/api/jobs", jobs);
-  const invoices = unionById(await old<Doc>("/api/invoices"), list(dump, "invoices")).list;
+  const invoices = unionById(await old<Doc>("/api/invoices"), dumpList(dump, "invoices")).list;
   await cache("/api/invoices", invoices);
   const oldExp = merge ? (((await storage.getItem("cache:/api/expenses", null as never)) as { items?: Doc[] } | null)?.items ?? []) : [];
-  const expenses = unionById(oldExp, list(dump, "expenses")).list;
+  const expenses = unionById(oldExp, dumpList(dump, "expenses")).list;
   await cache("/api/expenses", { items: expenses, total: expenses.reduce((a, e) => a + Number(e.amount ?? 0), 0), paid_total: 0 });
-  const settings = list(dump, "settings")[0];
+  const settings = dumpList(dump, "settings")[0];
   if (settings) await cache("/api/settings", settings);
-  await restoreExtra(list(dump, "suppliers"), list(dump, "vehicle_costs"), merge); // fornitori e gasolio sul telefono
+  await restoreExtra(dumpList(dump, "suppliers"), dumpList(dump, "vehicle_costs"), merge); // fornitori e gasolio sul telefono
   for (const j of jobs) await cache(`/api/jobs/${j.id}`, j);
   for (const c of customers) await cache(`/api/customers/${c.id}`, c);
   for (const i of invoices) await cache(`/api/invoices/${i.id}`, i);

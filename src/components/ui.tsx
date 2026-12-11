@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useState, type ReactNode } from "react";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
-import { makeStyles, radius, spacing, fonts, fontSizes, useTheme, type ThemeColors } from "@/src/theme";
+import { makeStyles, radius, spacing, fonts, fontSizes, useLook, useTheme, type ThemeColors } from "@/src/theme";
+import { feedback } from "@/src/lib/feedback";
 import { fmtDate, isValidDateStr } from "@/src/lib/format";
 
 export { MaterialCommunityIcons };
@@ -94,6 +95,7 @@ export function Button({
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
+  const look = useLook();
   const bg =
     variant === "primary" ? colors.brandPrimary : variant === "secondary" ? colors.surfaceTertiary : variant === "danger" ? colors.error : "transparent";
   const fg =
@@ -109,8 +111,10 @@ export function Button({
         size === "sm" ? styles.buttonSm : styles.buttonMd,
         { backgroundColor: bg },
         variant === "ghost" && { borderWidth: 1, borderColor: colors.border },
+        { borderRadius: look.weight === "leggero" ? radius.sm : look.weight === "ricco" ? radius.lg : radius.md },
+        variant === "primary" && look.weight === "ricco" ? look.shadow : null,
         (disabled || loading) && { opacity: 0.5 },
-        pressed && { opacity: 0.8 },
+        pressed && look.pressed,
         full && { alignSelf: "stretch" },
         style,
       ]}
@@ -168,7 +172,10 @@ export function Chip({ label, selected, onPress, testID }: { label: string; sele
       accessibilityRole="button"
       accessibilityState={{ selected }}
       aria-selected={selected}
-      onPress={onPress}
+      onPress={() => {
+        feedback("select");
+        onPress();
+      }}
       style={({ pressed }) => [
         styles.chip,
         { flexShrink: 0 },
@@ -213,20 +220,22 @@ export function Badge({ label, tone = "neutral", testID }: { label: string; tone
 export function Card({ children, onPress, testID, style }: { children: ReactNode; onPress?: () => void; testID?: string; style?: ViewStyle }) {
   const styles = useStyles();
   const { colors } = useTheme();
+  const look = useLook();
+  const base = [styles.card, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border, borderRadius: look.cardRadius }, look.shadow];
   if (onPress) {
     return (
       <Pressable
         testID={testID}
         accessibilityRole="button"
         onPress={onPress}
-        style={({ pressed }) => [styles.card, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }, pressed && { opacity: 0.8 }, style]}
+        style={({ pressed }) => [...base, pressed && look.pressed, style]}
       >
         {children}
       </Pressable>
     );
   }
   return (
-    <View testID={testID} style={[styles.card, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }, style]}>
+    <View testID={testID} style={[...base, style]}>
       {children}
     </View>
   );

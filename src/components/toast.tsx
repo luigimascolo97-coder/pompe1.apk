@@ -4,7 +4,8 @@ import { Animated, StyleSheet, Text, View } from "react-native";
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { makeStyles, radius, useTheme } from "@/src/theme";
+import { makeStyles, radius, useLook, useTheme } from "@/src/theme";
+import { feedback } from "@/src/lib/feedback";
 
 type ToastTone = "success" | "error" | "info";
 
@@ -30,23 +31,26 @@ export function ToastProvider({ children }: PropsWithChildren) {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const insets = useSafeAreaInsets();
   const styles = useStyles();
+  const look = useLook();
 
+  // conferma: toast + vibrazione discreta (se attiva)
   const show = (message: string, tone: ToastTone = "success") => {
     counter.current += 1;
+    if (tone !== "info") feedback(tone);
     setToast({ id: counter.current, message, tone });
   };
 
   useEffect(() => {
     if (!toast) return;
     opacity.setValue(0);
-    Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }).start();
+    Animated.timing(opacity, { toValue: 1, duration: look.motion ? 180 : 0, useNativeDriver: true }).start();
     hideTimer.current = setTimeout(() => {
-      Animated.timing(opacity, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => setToast(null));
+      Animated.timing(opacity, { toValue: 0, duration: look.motion ? 220 : 0, useNativeDriver: true }).start(() => setToast(null));
     }, 2400);
     return () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
     };
-  }, [toast, opacity]);
+  }, [toast, opacity, look.motion]);
 
   const toneColor = toast
     ? toast.tone === "success"

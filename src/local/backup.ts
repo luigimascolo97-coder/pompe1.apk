@@ -1,0 +1,140 @@
+// File di backup unico (manuale o via Wi-Fi): costruzione, anteprima dell'unione e applicazione.
+// Formato invariato dalla versione 1: i backup delle versioni precedenti restano importabili.
+
+import { storage } from "@/src/utils/storage";
+import { exportPhotoFiles, importPhotoFiles, PHOTO_KEYS, resetPhotoCache } from "@/src/local/photos";
+import { dumpList, localDump, restoreServerDumpLocally, stamp } from "@/src/local/restore";
+import { getPrefs } from "@/src/lib/prefs";
+
+const WH = "local_warehouse_db_v1";
+export const LOCAL_KEYS = [...PHOTO_KEYS, "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
+
+export interface BackupFile {
+  app: "dieseltech";
+  version: 1;
+  created_at: string;
+  device?: string; // nome del dispositivo che ha creato il file
+  server: Record<string, unknown[]> | null;
+  local: Record<string, unknown>;
+  photo_files?: Record<string, string>;
+}
+
+// dati del telefono (foto, trattori, lavorazioni…): il file aggiunge/aggiorna, non cancella
+async function mergeLocal(k: string, v: unknown): Promise<unknown> {
+  const cur = (await storage.getItem(k, null as never)) as unknown;
+  if (Array.isArray(cur) && Array.isArray(v)) {
+    const key = (x: unknown) => (x && typeof x === "object" && "id" in x ? String((x as { id: unknown }).id) : JSON.stringify(x));
+    const m = new Map((cur as unknown[]).map((x) => [key(x), x]));
+    for (const x of v) {
+      const old = m.get(key(x));
+      if (!old || stamp(x) >= stamp(old)) m.set(key(x), x);
+    }
+    return [...m.values()];
+  }
+  if (cur && v && typeof cur === "object" && typeof v === "object" && !Array.isArray(cur)) return { ...(cur as object), ...(v as object) };
+  return v ?? cur;
+}
+
+function photoRefs(local: Record<string, unknown>): string[] {
+  const parts = Object.values((local.part_photos_v1 as Record<string, string>) ?? {});
+  const jobs = Object.values((local.job_photos_v1 as Record<string, string[]>) ?? {}).flat();
+  const draft = (local.field_draft_v1 as { photos?: string[] } | null)?.photos ?? [];
+  return [...parts, ...jobs, ...draft].filter((x) => typeof x === "string");
+}
+
+function mapRefs(local: Record<string, unknown>, fn: (r: string) => string) {
+  const pm = local.part_photos_v1 as Record<string, string> | undefined;
+  if (pm) local.part_photos_v1 = Object.fromEntries(Object.entries(pm).map(([k, v]) => [k, fn(v)]));
+  const jm = local.job_photos_v1 as Record<string, string[]> | undefined;
+  if (jm) local.job_photos_v1 = Object.fromEntries(Object.entries(jm).map(([k, v]) => [k, (v ?? []).map(fn)]));
+  const dr = local.field_draft_v1 as { photos?: string[] } | null | undefined;
+  if (dr?.photos) local.field_draft_v1 = { ...dr, photos: dr.photos.map(fn) };
+}
+
+async function readLocal(): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  for (const k of LOCAL_KEYS) {
+    const v = await storage.getItem(k, null as never);
+    if (v !== null && v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+export async function buildBackup(): Promise<BackupFile> {
+  const server = await localDump();
+  const local = await readLocal();
+  const photo_files = await exportPhotoFiles(photoRefs(local));
+  return { app: "dieseltech", version: 1, created_at: new Date().toISOString(), device: getPrefs().deviceName || undefined, server, local, photo_files };
+}
+
+export function parseBackup(text: string, name = "File"): BackupFile {
+  let data: BackupFile;
+  try {
+    data = JSON.parse(text) as BackupFile;
+  } catch {
+    throw new Error(`${name}: non è un file JSON valido`);
+  }
+  if (data?.app !== "dieseltech" || !data.local) throw new Error(`${name}: non è un file di backup dell'officina`);
+  return data;
+}
+
+// --- anteprima: cosa verrebbe aggiunto / aggiornato su QUESTO dispositivo ---
+export const COLLECTIONS: [string, string][] = [
+  ["parts", "Ricambi"], ["customers", "Clienti"], ["jobs", "Lavori"], ["vehicles", "Mezzi"],
+  ["invoices", "Fatture"], ["expenses", "Spese"], ["suppliers", "Fornitori"], ["vehicle_costs", "Rifornimenti e costi"],
+];
+
+export interface MergePreview {
+  rows: { key: string; label: string; added: number; updated: number; same: number }[];
+  photos: number;
+  added: number;
+  updated: number;
+}
+
+export async function previewMerge(files: BackupFile[]): Promise<MergePreview> {
+  const mine = await localDump();
+  const rows: MergePreview["rows"] = [];
+  for (const [key, label] of COLLECTIONS) {
+    const cur = new Map(dumpList(mine, key).map((x) => [String(x.id), x]));
+    const seen = new Map<string, unknown>();
+    for (const f of files) for (const x of f.server ? dumpList(f.server, key) : []) seen.set(String(x.id), x);
+    let added = 0;
+    let updated = 0;
+    let same = 0;
+    for (const [id, x] of seen) {
+      const c = cur.get(id);
+      if (!c) added++;
+      else if (stamp(x) > stamp(c)) updated++;
+      else same++;
+    }
+    if (added || updated || same) rows.push({ key, label, added, updated, same });
+  }
+  const photos = files.reduce((a, f) => a + Object.keys(f.photo_files ?? {}).length, 0);
+  return { rows, photos, added: rows.reduce((a, r) => a + r.added, 0), updated: rows.reduce((a, r) => a + r.updated, 0) };
+}
+
+// applica uno o più file (dal più vecchio al più recente)
+export async function applyBackups(files: BackupFile[], merge: boolean) {
+  const totals = { nuovi_ricambi: 0, nuovi_lavori: 0, tenuti: 0, ricambi: 0, clienti: 0, lavori: 0 };
+  const sorted = [...files].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const file of merge ? sorted : sorted.slice(-1)) {
+    if (file.server) {
+      const r = await restoreServerDumpLocally(file.server, merge);
+      totals.nuovi_ricambi += r.nuovi_ricambi;
+      totals.nuovi_lavori += r.nuovi_lavori;
+      totals.tenuti += r.piu_recenti_tenuti;
+      totals.ricambi = r.ricambi;
+      totals.clienti = r.clienti;
+      totals.lavori = r.lavori;
+    }
+    const local = { ...file.local };
+    mapRefs(local, await importPhotoFiles(file.photo_files ?? {}));
+    for (const [k, v] of Object.entries(local)) {
+      // il magazzino del file è già stato unito sopra: non lo riscrivo (eviterei doppioni)
+      if (file.server && k.startsWith(`${WH}:`)) continue;
+      await storage.setItem(k, (merge ? await mergeLocal(k, v) : v) as never);
+    }
+  }
+  resetPhotoCache();
+  return totals;
+}
