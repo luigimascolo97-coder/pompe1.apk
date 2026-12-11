@@ -71,6 +71,7 @@ async function applyScanLocal(d: Awaited<ReturnType<typeof db>>, b: Record<strin
   const doc = [b.doc_number, b.doc_date].filter(Boolean).join(" del ");
   let updated = 0;
   let created = 0;
+  const loaded: { id: string; name: string; quantity: number }[] = []; // per "→ Furgone" subito dopo il carico
   for (const r of (b.rows as Record<string, unknown>[]) ?? []) {
     const qty = r2(Number(r.quantity) || 0);
     const name = String(r.name ?? "").trim();
@@ -84,6 +85,7 @@ async function applyScanLocal(d: Awaited<ReturnType<typeof db>>, b: Record<strin
       if (supplier && !twin.supplier) twin.supplier = supplier;
       await logMove(twin, "carico", qty, user, { note: doc ? `Documento ${doc}` : "Da scansione" });
       updated++;
+      loaded.push({ id: twin.id, name: twin.name, quantity: qty });
     } else {
       const part = {
         id: newId(), name, code: String(r.code ?? "").trim(), alt_codes: [], category: String(r.category ?? "ricambi"), quantity: qty, min_stock: 0,
@@ -92,11 +94,12 @@ async function applyScanLocal(d: Awaited<ReturnType<typeof db>>, b: Record<strin
       d.parts.push(part);
       await logMove(part, "nuovo", qty, user, { note: doc ? `Documento ${doc}` : "Da scansione" });
       created++;
+      loaded.push({ id: part.id, name, quantity: qty });
     }
   }
   await save();
   if (supplier) await ensureLocalSupplier(supplier); // fornitore creato/aggiornato sul telefono
-  return { updated, created, price_suggestions: [] };
+  return { updated, created, price_suggestions: [], loaded };
 }
 
 export async function syncWorkshopCardsLocal(): Promise<number> {

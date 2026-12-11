@@ -273,12 +273,12 @@ export async function enqueue(method: string, path: string, body: Record<string,
       const cust = body?.customer_id ? await findCached("/api/customers", String(body.customer_id)) : null;
       const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
       doc = {
-        notes: "", ...body, id: tmp, number: "Provvisoria", customer_id: body?.customer_id || null,
+        notes: "", ...body, id: tmp, number: String(body?.number || "Provvisoria"), customer_id: body?.customer_id || null,
         customer_name: String(cust?.name || body?.customer_name || "Cliente occasionale"), issue_date: body?.issue_date || today, due_date: body?.due_date || due,
         amount: Math.round(Number(body?.amount) * 100) / 100, paid_amount: 0, status: "in_attesa", payments: [], job_id: null, created_at: t, pending: flag,
       };
     } else {
-      doc = { title: "", notes: "", supplier: "", recurrence: "none", ...body, id: tmp, paid: false, paid_date: null, has_attachment: false, created_at: t, pending: flag };
+      doc = { title: "", notes: "", supplier: "", recurrence: "none", ...body, id: tmp, paid: !!body?.paid, paid_date: body?.paid ? today : null, has_attachment: false, created_at: t, pending: flag };
     }
     op.label = `Nuovo ${NAMES[res]} ${who(doc)}`.trim().replace("Nuovo fattura", "Nuova fattura").replace("Nuovo spesa", "Nuova spesa");
     await upsertInLists(base, doc, true);

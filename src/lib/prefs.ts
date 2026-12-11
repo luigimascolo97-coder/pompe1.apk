@@ -9,7 +9,9 @@ export interface Prefs {
   weight: "leggero" | "bilanciato" | "ricco"; // peso grafico
   animations: boolean;
   haptics: boolean; // vibrazione leggera alla conferma
-  deviceName: string; // nome mostrato agli altri dispositivi nello scambio Wi-Fi
+  deviceName: string;
+  myVat: string; // Partita IVA dell'officina (per separare fatture emesse e ricevute)
+  aiVoice: boolean; // leggi ad alta voce i consigli di Diesel AI // nome mostrato agli altri dispositivi nello scambio Wi-Fi
   uiSize: "standard" | "large";
   minStock: number; // soglia predefinita per i ricambi senza scorta minima propria
   reminderOn: boolean;
@@ -23,7 +25,7 @@ export interface Prefs {
 export const DEFAULT_TEMPLATE =
   "{officina}\nRiepilogo lavoro per {cliente}\nMezzo: {mezzo}\n{lavoro}\nTotale: {importo}\n\nPagamento con bonifico: IBAN {iban}\nGrazie!";
 
-const DEFAULTS: Prefs = { theme: "dark", weight: "bilanciato", animations: true, haptics: true, deviceName: "", uiSize: "standard", minStock: 0, reminderOn: false, reminderTime: "19:00", msgTemplate: DEFAULT_TEMPLATE, geminiKey: "", geminiModel: "", warehouseView: "full" };
+const DEFAULTS: Prefs = { theme: "dark", weight: "bilanciato", animations: true, haptics: true, deviceName: "", myVat: "", aiVoice: false, uiSize: "standard", minStock: 0, reminderOn: false, reminderTime: "19:00", msgTemplate: DEFAULT_TEMPLATE, geminiKey: "", geminiModel: "", warehouseView: "full" };
 const KEY = "app_prefs_v1";
 let state: Prefs = DEFAULTS;
 const listeners = new Set<() => void>();

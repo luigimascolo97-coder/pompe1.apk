@@ -4,6 +4,7 @@ import { storage } from "@/src/utils/storage";
 import * as L from "@/src/local/warehouse";
 import { localEnabled } from "@/src/local/store";
 import * as O from "@/src/local/outbox";
+import { findFaultsLocal, syncFaultMemory } from "@/src/local/faults";
 
 const API = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -79,6 +80,19 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
   const init: RequestInit = { ...rawInit, body: r.bodyText };
   const queueable = O.canQueue(method, path);
   const bodyObj = () => (init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null);
+  // memoria Guasti & Soluzioni: sempre dal telefono (unita ai risultati del server quando risponde)
+  if (method === "GET" && path.startsWith("/api/faults")) {
+    const q = new URLSearchParams(path.split("?")[1] ?? "");
+    if (API) {
+      try {
+        const remote = await requestNow<Record<string, unknown>[]>(path, init, method);
+        await syncFaultMemory(remote);
+      } catch {
+        // offline: solo memoria locale
+      }
+    }
+    return (await findFaultsLocal(q.get("plate") ?? "", q.get("search") ?? "", q.get("exclude") ?? "")) as T;
+  }
   // nessun server configurato: lavori, clienti, fatture e spese vivono solo sul telefono (salvataggio definitivo, niente coda)
   if (queueable && !API && !path.startsWith("/api/cash/")) {
     if (path.startsWith("/api/vehicles/")) {

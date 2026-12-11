@@ -113,7 +113,8 @@ export const WORK_TYPE_LABELS: Record<string, string> = {
 };
 
 export const PRIORITY_LABELS: Record<string, string> = {
-  normale: "Normale",
+  bassa: "Bassa",
+  normale: "Media",
   alta: "Alta",
   urgente: "Urgente",
 };

@@ -12,6 +12,7 @@ export interface AiMessage {
   image?: string;
   tools: { tool: string; text: string }[];
   actions?: AiAction[];
+  choices?: string[];
   actions_status?: "pending" | "running" | "done" | "cancelled" | null;
   action_results?: { id: string; ok: boolean; message: string }[];
   created_at: string;

@@ -5,6 +5,7 @@ import { storage } from "@/src/utils/storage";
 import { exportPhotoFiles, importPhotoFiles, PHOTO_KEYS, resetPhotoCache } from "@/src/local/photos";
 import { dumpList, localDump, restoreServerDumpLocally, stamp } from "@/src/local/restore";
 import { getPrefs } from "@/src/lib/prefs";
+import { myTractors } from "@/src/local/tractors";
 
 const WH = "local_warehouse_db_v1";
 export const LOCAL_KEYS = [...PHOTO_KEYS, "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
@@ -87,6 +88,7 @@ export const COLLECTIONS: [string, string][] = [
 export interface MergePreview {
   rows: { key: string; label: string; added: number; updated: number; same: number }[];
   photos: number;
+  vehicles: string[]; // mezzi citati nei lavori del file e assenti dall'archivio mezzi (da riallineare)
   added: number;
   updated: number;
 }
@@ -110,7 +112,14 @@ export async function previewMerge(files: BackupFile[]): Promise<MergePreview> {
     if (added || updated || same) rows.push({ key, label, added, updated, same });
   }
   const photos = files.reduce((a, f) => a + Object.keys(f.photo_files ?? {}).length, 0);
-  return { rows, photos, added: rows.reduce((a, r) => a + r.added, 0), updated: rows.reduce((a, r) => a + r.updated, 0) };
+  const nk = (x: unknown) => String(x ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const known = new Set([...(await myTractors()).map((t) => nk(t.name)), ...dumpList(mine, "vehicles").map((v) => nk(v.name))]);
+  const vehicles = new Map<string, string>();
+  for (const f of files) for (const j of f.server ? dumpList(f.server, "jobs") : []) {
+    const name = String(j.vehicle ?? "").trim();
+    if (name && !known.has(nk(name))) vehicles.set(nk(name), name);
+  }
+  return { rows, photos, vehicles: [...vehicles.values()], added: rows.reduce((a, r) => a + r.added, 0), updated: rows.reduce((a, r) => a + r.updated, 0) };
 }
 
 // applica uno o più file (dal più vecchio al più recente)

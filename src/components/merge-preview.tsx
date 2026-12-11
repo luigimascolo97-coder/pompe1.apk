@@ -19,6 +19,11 @@ export function MergePreviewBox({ preview }: { preview: MergePreview }) {
           </Text>
         </View>
       ))}
+      {preview.vehicles?.length ? (
+        <Text style={styles.note} testID="merge-preview-vehicles">
+          Mezzi nei lavori da riallineare: {preview.vehicles.slice(0, 6).join(", ")}{preview.vehicles.length > 6 ? ` e altri ${preview.vehicles.length - 6}` : ""}. Dopo l&apos;unione li trovi in Controllo archivio › &quot;Riallinea mezzo&quot;.
+        </Text>
+      ) : null}
       <Text style={styles.note}>+ nuovi · ↻ più recenti nel file · = già uguali o più recenti qui. Niente viene cancellato da questo dispositivo.</Text>
     </View>
   );

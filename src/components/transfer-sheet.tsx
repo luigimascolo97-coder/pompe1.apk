@@ -35,7 +35,7 @@ export function TransferSheet({ part, onClose }: { part: Part | null; onClose: (
     }
   }, [part]);
   useEffect(() => {
-    if (part && !to && options.length === 1) setTo(options[0].value);
+    if (part && !to && options.length >= 1 && (options.length === 1 || !part.vehicle_id)) setTo(options[0].value);
   }, [part, to, options]);
 
   const move = useMutation({
@@ -61,7 +61,7 @@ export function TransferSheet({ part, onClose }: { part: Part | null; onClose: (
     <Modal visible={!!part} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={16} style={styles.overlay}>
         <View style={[styles.panel, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]} testID="transfer-sheet">
-          <Text style={styles.title}>Sposta merce</Text>
+          <Text style={styles.title}>{part?.vehicle_id ? "Sposta merce" : "→ Furgone"}</Text>
           <Text style={styles.sub}>
             {part?.name} · disponibili {part?.quantity ?? 0} pz
           </Text>
@@ -75,10 +75,18 @@ export function TransferSheet({ part, onClose }: { part: Part | null; onClose: (
               ))}
             </View>
           )}
-          <Input label="Quantità da spostare" testID="transfer-qty-input" value={qty} onChangeText={(v) => {
-              setQty(v);
-              setError(null);
-            }} keyboardType="decimal-pad" />
+          <Text style={styles.label}>Quantità da spostare (max {part?.quantity ?? 0})</Text>
+          <View style={styles.stepper}>
+            <Button label="−" variant="secondary" size="sm" onPress={() => { setQty(String(Math.max(1, (parseImporto(qty) || 1) - 1))); setError(null); }} testID="transfer-minus" style={{ width: 56 }} />
+            <View style={{ flex: 1 }}>
+              <Input testID="transfer-qty-input" value={qty} onChangeText={(v) => {
+                  const n = parseImporto(v);
+                  setQty(part && !isNaN(n) && n > part.quantity ? String(part.quantity) : v);
+                  setError(null);
+                }} keyboardType="decimal-pad" />
+            </View>
+            <Button label="+" variant="secondary" size="sm" onPress={() => { setQty(String(Math.min(part?.quantity ?? 1, (parseImporto(qty) || 0) + 1))); setError(null); }} testID="transfer-plus" style={{ width: 56 }} />
+          </View>
           {error ? (
             <Text style={styles.error} testID="transfer-error">
               {error}
@@ -86,7 +94,7 @@ export function TransferSheet({ part, onClose }: { part: Part | null; onClose: (
           ) : null}
           <View style={styles.actions}>
             <Button label="Annulla" variant="secondary" size="sm" onPress={onClose} testID="transfer-cancel-button" style={{ flex: 1 }} />
-            <Button label="Sposta" icon="swap-horizontal" size="sm" onPress={submit} loading={move.isPending} testID="transfer-save-button" style={{ flex: 1 }} />
+            <Button label="Conferma" icon="check" size="sm" onPress={submit} loading={move.isPending} testID="transfer-save-button" style={{ flex: 1 }} />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -96,6 +104,7 @@ export function TransferSheet({ part, onClose }: { part: Part | null; onClose: (
 
 const useStyles = makeStyles((colors) => ({
   overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", alignItems: "center", justifyContent: "center", padding: spacing.xl },
+  stepper: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   panel: { width: "100%", maxWidth: 420, borderRadius: radius.lg, borderWidth: 1, padding: spacing.lg, gap: spacing.md },
   title: { color: colors.onSurface, fontFamily: fonts.displayBold, fontSize: fontSizes.xl, textTransform: "uppercase" },
   sub: { color: colors.muted, fontSize: fontSizes.sm },

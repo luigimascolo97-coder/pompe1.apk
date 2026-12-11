@@ -3,6 +3,9 @@
 
 import { api } from "@/src/lib/api";
 import { officinaMatch } from "@/src/local/warehouse";
+import { syncFaultMemory } from "@/src/local/faults";
+import { myTractors, upsertTractor } from "@/src/local/tractors";
+import { CATEGORIES, classify, NO_WAREHOUSE, type Category } from "@/src/lib/finance";
 
 export interface AiAction {
   id: string;
@@ -32,7 +35,7 @@ async function safe<T>(p: Promise<T>, fallback: T): Promise<T> {
 // --- dati del telefono passati a Gemini (compatti) ---
 export async function buildDataContext(): Promise<string> {
   const year = new Date().getFullYear();
-  const [parts, suppliers, vehicles, jobs, customers, costs, expenses] = await Promise.all([
+  const [parts, suppliers, vehicles, jobs, customers, costs, expenses, invoices, faults, tractors] = await Promise.all([
     safe(api.get<Rec[]>("/api/parts?warehouse=officina"), []),
     safe(api.get<Rec[]>("/api/suppliers"), []),
     safe(api.get<Rec[]>("/api/vehicles"), []),
@@ -40,15 +43,21 @@ export async function buildDataContext(): Promise<string> {
     safe(api.get<Rec[]>("/api/customers"), []),
     safe(api.get<{ vehicles?: Rec[] }>(`/api/vehicles/costs?year=${year}`), {} as { vehicles?: Rec[] }),
     safe(api.get<{ items?: Rec[] }>("/api/expenses"), {} as { items?: Rec[] }),
+    safe(api.get<Rec[]>("/api/invoices"), []),
+    safe(syncFaultMemory(), []),
+    safe(myTractors(), []),
   ]);
   const ctx = {
     magazzino_officina: (Array.isArray(parts) ? parts : []).slice(0, 400).map((p) => ({ id: p.id, nome: p.name, codice: p.code, qta: p.quantity, acquisto: p.purchase_price, vendita: p.sale_price, fornitore: p.supplier, min: p.min_stock })),
     fornitori: (Array.isArray(suppliers) ? suppliers : []).slice(0, 100).map((x) => ({ nome: x.name, tel: x.phone })),
     mezzi: (Array.isArray(vehicles) ? vehicles : []).slice(0, 50).map((v) => ({ id: v.id, nome: v.name, targa: v.plate })),
-    lavori: (Array.isArray(jobs) ? jobs : []).slice(0, 60).map((j) => ({ id: j.id, cliente: j.customer_name, mezzo: j.vehicle, descrizione: s(j.description).slice(0, 120), stato: j.status, prezzo: j.price, data: j.scheduled_date })),
+    lavori: (Array.isArray(jobs) ? jobs : []).slice(0, 80).map((j) => ({ id: j.id, cliente: j.customer_name, mezzo: j.vehicle, targa: j.plate, descrizione: s(j.description).slice(0, 120), stato: j.status, priorita: j.priority, prezzo: j.price, data: j.scheduled_date })),
+    guasti_e_soluzioni: (faults ?? []).slice(0, 80).map((f) => ({ mezzo: f.vehicle, targa: f.plate, pompa: f.pump_code, difetto: f.fault.slice(0, 200), codici: f.error_codes, soluzione: f.solution.slice(0, 200), data: f.date })),
+    archivio_mezzi_trattori: (tractors ?? []).filter((t) => !t.seed).slice(0, 80).map((t) => ({ nome: t.name, targa: t.plate, pompa: t.pump })),
+    fatture_emesse: (Array.isArray(invoices) ? invoices : []).slice(0, 80).map((i) => ({ id: i.id, numero: i.number, cliente: i.customer_name, data: i.issue_date, scadenza: i.due_date, importo: i.amount, incassato: i.paid_amount, stato: i.status })),
     costi_mezzi_anno: (costs?.vehicles ?? []).map((v) => ({ mezzo: v.name, totale: v.total, gasolio: v.fuel_total, litri: v.liters, km: v.km_driven,
       voci: ((v.items as Rec[]) ?? []).slice(0, 60).map((i) => ({ data: i.date, tipo: i.kind, importo: i.amount, litri: i.liters, km: i.km })) })),
-    spese: (expenses?.items ?? []).slice(0, 80).map((e) => ({ data: e.date, descrizione: e.description, categoria: e.category, importo: e.amount, pagata: e.paid })),
+    spese_e_fatture_ricevute: (expenses?.items ?? []).slice(0, 100).map((e) => ({ id: e.id, scadenza: e.due_date, titolo: e.title, fornitore: e.supplier, categoria: e.category, importo: e.amount, pagata: e.paid })),
     clienti: (Array.isArray(customers) ? customers : []).slice(0, 150).map((c) => ({ id: c.id, nome: c.name, tel: c.phone })),
   };
   return JSON.stringify(ctx).slice(0, 60000);
@@ -58,10 +67,20 @@ export const ACTIONS_PROMPT = `
 Hai accesso in lettura ai dati dell'officina salvati sul telefono (JSON qui sotto). Puoi analizzarli, fare riepiloghi e controlli di coerenza
 (scorte sotto il minimo, prezzi di vendita più bassi dell'acquisto, codici doppi, lavori senza prezzo, ecc.) e analizzare spese,
 rifornimenti e costi dei mezzi (andamento, consumi €/km e €/litro, voci anomale). Puoi proporre aggiornamenti multipli in un'unica risposta.
+Sei il regista dell'app: puoi proporre operazioni su Lavori, Magazzino Officina, Furgone, Clienti, Gasolio/Flotta, Entrate e Uscite.
+FOTO CON MESSAGGI GENERICI ("guarda questa foto", "vedi questo" o nessun testo): riconosci il tipo di documento/scatto d'officina
+(bolletta/utenza, commercialista, fattura/DDT ricambi o ferramenta, fattura emessa, scontrino rifornimento, intervento su mezzo/trattore come Fiat 70-66) e proponi la destinazione giusta.
+REGOLE FERREE: Recharge (energia elettrica), Convergenza SpA (telefono e internet), Dott. Carmine Aquino (commercialista) e ogni bolletta/utenza/consulenza
+NON diventano MAI articoli di magazzino (niente materia energia, oneri, accise, quota fissa, onorari): usa "nuova_spesa" con categoria, numero, data, scadenza, totale e IVA.
+Ricambisti e ferramenta con materiale tecnico: righe in "articoli" (carico Magazzino Officina) e il sistema registra anche l'uscita "Ricambi & Ferramenta".
+SE L'IMMAGINE È AMBIGUA, poco leggibile o con più destinazioni possibili, NON indovinare e NON proporre azioni: fai UNA domanda breve e metti nel blocco
+"scelte": ["Carico Magazzino Officina","Spesa / Fattura da pagare","Entrata / Fattura emessa","Mezzo / Flotta"] (o le scelte pertinenti, max 5).
+GUASTI: se l'utente chiede di un difetto, codice centralina o mezzo, cerca prima in "guasti_e_soluzioni" e cita i casi già risolti (mezzo, difetto, soluzione).
 Quando leggi una fattura, un DDT, una nota o un testo con articoli, oppure quando l'utente ti chiede di aggiungere/modificare dati,
 NON dire mai che hai salvato qualcosa: tu proponi soltanto, l'utente conferma con un tasto. Aggiungi alla FINE della risposta un unico blocco:
 \`\`\`azioni
-{"documento":{"fornitore":"","numero":"","data":"AAAA-MM-GG"},
+{"documento":{"fornitore":"","numero":"","data":"AAAA-MM-GG","scadenza":"AAAA-MM-GG","totale":0,"iva":0},
+ "scelte":[],
  "articoli":[{"nome":"","codice":"","quantita":0,"prezzo_unitario":0}],
  "azioni":[{"tipo":"...", "dati":{...}}]}
 \`\`\`
@@ -75,6 +94,13 @@ Tipi di azione e dati (usa gli id presenti nei dati quando modifichi):
 - "nuovo_lavoro": {"customer_id","mezzo","descrizione","prezzo"?,"data"?}
 - "modifica_lavoro": {"job_id","stato"? (da_fare|in_corso|collaudo|in_sospeso|completato),"prezzo"?,"note"?,"descrizione"?,"data"?}
 - "rifornimento": {"vehicle_id","importo","litri"?,"prezzo_litro"?,"km"?,"data"?}
+- "modifica_lavoro" accetta anche "priorita" (urgente|normale|bassa), "difetto", "codici_centralina" (lista), "soluzione"
+- "nuova_spesa": {"fornitore","categoria" (${CATEGORIES.join(" | ")}),"numero"?,"data"?,"scadenza"?,"totale","iva"?,"pagata"?}
+- "fattura_emessa": {"cliente","numero"?,"data"?,"scadenza"?,"totale","iva"?}
+- "segna_pagata": {"expense_id"}   - "incassa_fattura": {"invoice_id"}
+- "trasferisci_furgone": {"part_id","vehicle_id","quantita"} (dal Magazzino Officina al furgone; crea la voce sul furgone se manca)
+- "rettifica_giacenza": {"part_id","quantita"} (nuova giacenza reale)
+- "nuovo_mezzo": {"nome","targa"?,"pompa"?} (archivio mezzi/trattori)
 Ometti il blocco se non ci sono articoli né azioni. Non inventare id, prezzi o codici.`;
 
 // estrae il blocco ```azioni``` dalla risposta
@@ -90,12 +116,25 @@ export function splitActions(reply: string): { text: string; payload: Rec | null
 }
 
 // confronto prezzi con il magazzino officina + proposte (anteprime leggibili create qui, non da Gemini)
-export async function prepareActions(payload: Rec | null): Promise<{ note: string; actions: AiAction[] }> {
-  if (!payload) return { note: "", actions: [] };
+export async function prepareActions(payload: Rec | null): Promise<{ note: string; actions: AiAction[]; choices: string[] }> {
+  if (!payload) return { note: "", actions: [], choices: [] };
+  const choices = ((payload.scelte as unknown[]) ?? []).map((x) => s(x)).filter(Boolean).slice(0, 5);
   const actions: AiAction[] = [];
   const lines: string[] = [];
   const doc = (payload.documento as Rec) ?? {};
   const supplier = s(doc.fornitore);
+  const docCat: Category = classify(supplier, ((payload.articoli as Rec[]) ?? []).map((a) => ({ name: s(a.nome), code: s(a.codice) })));
+  // bollette, utenze e consulenze: niente magazzino, una sola uscita "da pagare"
+  if (supplier && NO_WAREHOUSE.includes(docCat)) {
+    const tot = num(doc.totale) || ((payload.articoli as Rec[]) ?? []).reduce((a, x) => a + num(x.quantita || 1) * num(x.prezzo_unitario), 0);
+    const exp = await describe("nuova_spesa", { fornitore: supplier, categoria: docCat, numero: doc.numero, data: doc.data, scadenza: doc.scadenza, totale: tot, iva: doc.iva });
+    const extra: AiAction[] = [];
+    for (const a of ((payload.azioni as Rec[]) ?? []).filter((x) => s(x.tipo) !== "nuova_spesa" && s(x.tipo) !== "nuovo_articolo").slice(0, 10)) {
+      const act = await describe(s(a.tipo), (a.dati as Rec) ?? {});
+      if (act) extra.push(act);
+    }
+    return { note: `\n\n_${docCat}: registrata come uscita da pagare, nessun articolo in magazzino._`, actions: [...(exp ? [exp] : []), ...extra], choices };
+  }
   const rows: Rec[] = [];
   for (const a of ((payload.articoli as Rec[]) ?? []).slice(0, 80)) {
     const name = s(a.nome);
@@ -104,7 +143,7 @@ export async function prepareActions(payload: Rec | null): Promise<{ note: strin
     const qty = num(a.quantita);
     const price = r2(num(a.prezzo_unitario));
     const twin = await officinaMatch(name || code, code);
-    rows.push({ name: name || code, code, quantity: qty, net_price: twin ? 0 : price, part_id: twin?.id });
+    rows.push({ name: name || code, code, quantity: qty, net_price: twin ? 0 : price, part_id: twin?.id, _price: price });
     if (!twin) {
       lines.push(`- **${name || code}**${code ? ` (${code})` : ""}: nuovo articolo · ${eur(price)}`);
       continue;
@@ -119,10 +158,15 @@ export async function prepareActions(payload: Rec | null): Promise<{ note: strin
   }
   const loadRows = rows.filter((r) => num(r.quantity) > 0);
   if (loadRows.length) {
-    const tot = loadRows.reduce((t, r) => t + num(r.quantity), 0);
+    const pcs = loadRows.reduce((t, r) => t + num(r.quantity), 0);
+    const tot = loadRows.reduce((a, r) => a + num(r.quantity) * num(r._price), 0);
+    if (supplier && tot > 0 && !((payload.azioni as Rec[]) ?? []).some((x) => s(x.tipo) === "nuova_spesa")) {
+      const exp = await describe("nuova_spesa", { fornitore: supplier, categoria: "Ricambi & Ferramenta", numero: doc.numero, data: doc.data, scadenza: doc.scadenza, totale: num(doc.totale) || Math.round(tot * 100) / 100, iva: doc.iva });
+      if (exp) actions.unshift(exp);
+    }
     actions.unshift({
       id: rid(), type: "carico_officina",
-      summary: `Carica ${loadRows.length} articoli (${tot} pz) nel Magazzino Officina${supplier ? ` · fornitore ${supplier}` : ""} (prezzi esistenti non cambiati)`,
+      summary: `Carica ${loadRows.length} articoli (${pcs} pz) nel Magazzino Officina${supplier ? ` · fornitore ${supplier}` : ""} (prezzi esistenti non cambiati)`,
       data: { supplier, doc_number: s(doc.numero), doc_date: s(doc.data), rows: loadRows },
     });
   }
@@ -131,7 +175,7 @@ export async function prepareActions(payload: Rec | null): Promise<{ note: strin
     if (act) actions.push(act);
   }
   const note = lines.length ? `\n\n**Confronto prezzi con il Magazzino Officina**\n${lines.join("\n")}\n\n_I prezzi non vengono cambiati in automatico: scegli tu cosa confermare._` : "";
-  return { note, actions };
+  return { note, actions, choices };
 }
 
 async function describe(type: string, d: Rec): Promise<AiAction | null> {
@@ -166,6 +210,37 @@ async function describe(type: string, d: Rec): Promise<AiAction | null> {
       const f = Object.entries(d).filter(([k]) => k !== "job_id").map(([k, v]) => `${k}: ${k === "prezzo" ? eur(v) : s(v)}`);
       return f.length ? mk(`Lavoro ${s(j.customer_name)} (${s(j.description).slice(0, 40)}) · ${f.join(", ")}`) : null;
     }
+    case "nuova_spesa": {
+      const cat = (CATEGORIES as readonly string[]).includes(s(d.categoria)) ? s(d.categoria) : classify(s(d.fornitore));
+      d.categoria = cat;
+      return num(d.totale) > 0 ? mk(`Uscita ${d.pagata ? "pagata" : "da pagare"}: ${s(d.fornitore) || "Fornitore"}${s(d.numero) ? ` n. ${s(d.numero)}` : ""} · ${eur(d.totale)}${d.iva ? ` (IVA ${eur(d.iva)})` : ""} · ${cat}${s(d.scadenza) ? ` · scade ${s(d.scadenza)}` : ""}`) : null;
+    }
+    case "fattura_emessa":
+      return num(d.totale) > 0 ? mk(`Entrata da incassare: fattura${s(d.numero) ? ` ${s(d.numero)}` : ""} a ${s(d.cliente) || "cliente"} · ${eur(d.totale)}`) : null;
+    case "segna_pagata": {
+      const list = (await safe(api.get<{ items: Rec[] }>("/api/expenses"), { items: [] as Rec[] })).items ?? [];
+      const e = list.find((x) => x.id === d.expense_id);
+      return e && !e.paid ? mk(`Segna pagata: ${s(e.title || e.category)} · ${eur(e.amount)}`) : null;
+    }
+    case "incassa_fattura": {
+      const i = s(d.invoice_id) ? await safe(api.get<Rec>(`/api/invoices/${s(d.invoice_id)}`), null as Rec | null) : null;
+      return i && i.status !== "pagata" ? mk(`Incassa fattura ${s(i.number)} di ${s(i.customer_name)} · ${eur(num(i.amount) - num(i.paid_amount))}`) : null;
+    }
+    case "trasferisci_furgone": {
+      const p = await part();
+      const vans = (await safe(api.get<Rec[]>("/api/vehicles"), [])) ?? [];
+      const v = vans.find((x) => x.id === d.vehicle_id) ?? (vans.length === 1 ? vans[0] : undefined); // con più furgoni serve quello indicato
+      if (!p || !v || p.vehicle_id || !(num(d.quantita) > 0)) return null;
+      d.vehicle_id = v.id;
+      d.quantita = Math.min(num(d.quantita), num(p.quantity));
+      return num(d.quantita) > 0 ? mk(`${s(p.name)}: ${num(d.quantita)} pz Officina → ${s(v.name)} (in Officina ne restano ${num(p.quantity) - num(d.quantita)})`) : null;
+    }
+    case "rettifica_giacenza": {
+      const p = await part();
+      return p && d.quantita != null ? mk(`Rettifica giacenza ${s(p.name)}: ${num(p.quantity)} → ${num(d.quantita)} pz`) : null;
+    }
+    case "nuovo_mezzo":
+      return s(d.nome) ? mk(`Nuovo mezzo in archivio: ${s(d.nome)}${s(d.targa) ? ` (${s(d.targa)})` : ""}${s(d.pompa) ? ` · pompa ${s(d.pompa)}` : ""}`) : null;
     case "rifornimento": {
       if (!s(d.vehicle_id) || !(num(d.importo) > 0)) return null;
       const v = ((await safe(api.get<Rec[]>("/api/vehicles"), [])) ?? []).find((x) => x.id === d.vehicle_id);
@@ -183,7 +258,8 @@ export async function runActions(actions: AiAction[]): Promise<{ id: string; ok:
     try {
       let message = "Fatto";
       if (a.type === "carico_officina") {
-        const r = await api.post<{ updated: number; created: number }>("/api/parts/scan/apply", { ...d, warehouse: "officina", vehicle_id: null });
+        const rows = ((d.rows as Rec[]) ?? []).map(({ _price, ...r }) => r);
+        const r = await api.post<{ updated: number; created: number }>("/api/parts/scan/apply", { ...d, rows, warehouse: "officina", vehicle_id: null });
         message = `Officina: ${r.created} nuovi, ${r.updated} aggiornati`;
       } else if (a.type === "aggiorna_prezzo") {
         await api.patch(`/api/parts/${s(d.part_id)}`, { ...(d.acquisto != null ? { purchase_price: num(d.acquisto) } : {}), ...(d.vendita != null ? { sale_price: num(d.vendita) } : {}) });
@@ -217,8 +293,38 @@ export async function runActions(actions: AiAction[]): Promise<{ id: string; ok:
         if (d.note != null) b.notes = s(d.note);
         if (d.descrizione != null) b.description = s(d.descrizione);
         if (d.data != null) b.scheduled_date = s(d.data);
+        if (d.priorita != null) b.priority = s(d.priorita) === "media" ? "normale" : s(d.priorita);
+        if (d.difetto != null) b.fault = s(d.difetto);
+        if (d.soluzione != null) b.solution = s(d.soluzione);
+        if (Array.isArray(d.codici_centralina)) b.error_codes = (d.codici_centralina as unknown[]).map(s).filter(Boolean);
         await api.patch(`/api/jobs/${s(d.job_id)}`, b);
         message = "Lavoro aggiornato";
+      } else if (a.type === "nuova_spesa") {
+        const today = new Date().toISOString().slice(0, 10);
+        await api.post("/api/expenses", {
+          category: s(d.categoria), title: `${s(d.fornitore) || "Fornitore"}${s(d.numero) ? ` n. ${s(d.numero)}` : ""}`, amount: num(d.totale), vat: num(d.iva), due_date: s(d.scadenza) || s(d.data) || today,
+          supplier: s(d.fornitore).slice(0, 80), doc_number: s(d.numero), doc_date: s(d.data), paid: !!d.pagata, recurrence: "none", notes: "Da Diesel AI",
+        });
+        message = "Uscita registrata";
+      } else if (a.type === "fattura_emessa") {
+        await api.post("/api/invoices", { customer_name: s(d.cliente), number: s(d.numero) || undefined, issue_date: s(d.data) || undefined, due_date: s(d.scadenza) || undefined, amount: num(d.totale), vat: num(d.iva), notes: "Da Diesel AI" });
+        message = "Entrata registrata";
+      } else if (a.type === "segna_pagata") {
+        await api.post(`/api/expenses/${s(d.expense_id)}/pay`, {});
+        message = "Segnata pagata";
+      } else if (a.type === "incassa_fattura") {
+        const i = await api.get<Rec>(`/api/invoices/${s(d.invoice_id)}`);
+        await api.post(`/api/invoices/${s(d.invoice_id)}/payments`, { amount: Math.round((num(i.amount) - num(i.paid_amount)) * 100) / 100, method: "bonifico", note: "Da Diesel AI" });
+        message = "Incassata";
+      } else if (a.type === "trasferisci_furgone") {
+        await api.post(`/api/parts/${s(d.part_id)}/transfer`, { to: s(d.vehicle_id), quantity: num(d.quantita) });
+        message = "Spostato sul furgone";
+      } else if (a.type === "rettifica_giacenza") {
+        await api.patch(`/api/parts/${s(d.part_id)}`, { quantity: num(d.quantita) });
+        message = "Giacenza rettificata";
+      } else if (a.type === "nuovo_mezzo") {
+        await upsertTractor({ name: s(d.nome), plate: s(d.targa), pump: s(d.pompa), notes: "Da Diesel AI" });
+        message = "Mezzo in archivio";
       } else if (a.type === "rifornimento") {
         const amount = num(d.importo);
         const liters = num(d.litri) || null;

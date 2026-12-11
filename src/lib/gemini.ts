@@ -111,6 +111,7 @@ export interface LocalMsg {
   tools: { tool: string; text: string }[];
   actions?: AiAction[];
   actions_status?: "pending" | "done" | "cancelled" | null;
+  choices?: string[]; // risposte rapide quando Diesel AI chiede un chiarimento
   action_results?: { id: string; ok: boolean; message: string }[];
   created_at: string;
 }
@@ -161,7 +162,7 @@ export async function chatLocal(threadId: string, text: string, image: { uri: st
   const now = new Date().toISOString();
   const saved = image && !isDoc ? await keepPhoto(image.uri).catch(() => undefined) : undefined;
   const user: LocalMsg = { id: rid(), role: "user", content: text || (isDoc ? "Leggi questo documento" : "Guarda questa foto"), has_image: !!image && !isDoc, image: isDoc ? undefined : saved, tools: [], created_at: now };
-  const message: LocalMsg = { id: rid(), role: "assistant", content: reply, has_image: false, tools, created_at: now, ...(prep.actions.length ? { actions: prep.actions, actions_status: "pending" as const } : {}) };
+  const message: LocalMsg = { id: rid(), role: "assistant", content: reply, has_image: false, tools, created_at: now, ...(prep.actions.length ? { actions: prep.actions, actions_status: "pending" as const } : {}), ...(prep.choices.length ? { choices: prep.choices } : {}) };
   await storage.setItem(`ai_msgs_${threadId}`, [...raw, user, message].slice(-200) as never);
   const threads = await listThreads();
   const cur = threads.find((t) => t.id === threadId);
