@@ -5,7 +5,8 @@ import { Linking, Text, View } from "react-native";
 
 import { Button, Input } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
-import { DEFAULT_GEMINI_MODEL, geminiGenerate } from "@/src/lib/gemini";
+import { GeminiModelPicker } from "@/src/components/gemini-model-picker";
+import { geminiGenerate } from "@/src/lib/gemini";
 import { setPrefs, usePrefs } from "@/src/lib/prefs";
 import { makeStyles, spacing, fontSizes } from "@/src/theme";
 
@@ -14,12 +15,11 @@ export function GeminiSettings() {
   const toast = useToast();
   const prefs = usePrefs();
   const [key, setKey] = useState(prefs.geminiKey);
-  const [model, setModel] = useState(prefs.geminiModel);
   const [busy, setBusy] = useState(false);
   const fromBuild = !prefs.geminiKey && !!process.env.EXPO_PUBLIC_GEMINI_API_KEY;
 
   const save = async (test: boolean) => {
-    await setPrefs({ geminiKey: key.trim(), geminiModel: model.trim() });
+    await setPrefs({ geminiKey: key.trim() });
     if (!test) return toast.show("Impostazioni Diesel AI salvate");
     setBusy(true);
     try {
@@ -39,7 +39,7 @@ export function GeminiSettings() {
         {fromBuild ? " Ora sto usando la chiave inserita nella build." : ""}
       </Text>
       <Input label="Chiave API Google Gemini" value={key} onChangeText={setKey} placeholder="AIza…" secureTextEntry autoCapitalize="none" autoCorrect={false} testID="gemini-key" />
-      <Input label="Modello (facoltativo)" value={model} onChangeText={setModel} placeholder={DEFAULT_GEMINI_MODEL} autoCapitalize="none" autoCorrect={false} testID="gemini-model" />
+      <GeminiModelPicker />
       <View style={styles.row}>
         <Button label="Salva" icon="check" size="sm" onPress={() => void save(false)} style={{ flex: 1 }} testID="gemini-save" />
         <Button label="Salva e prova" icon="lan-connect" size="sm" variant="secondary" loading={busy} onPress={() => void save(true)} style={{ flex: 1 }} testID="gemini-test" />

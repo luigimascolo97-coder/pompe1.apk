@@ -6,7 +6,7 @@ import { localEnabled } from "@/src/local/store";
 import * as O from "@/src/local/outbox";
 import { findFaultsLocal, syncFaultMemory } from "@/src/local/faults";
 import { deleteVehicleLocal, getVehicleLocal, saveVehicleLocal, withLocalVehicles } from "@/src/local/fleet";
-import { calsWithServer, handleOffline, isOfflineRoute, OfflineError, wasteWithServer } from "@/src/local/offline-calc";
+import { cashAfterServer, calsWithServer, handleOffline, isOfflineRoute, OfflineError, wasteWithServer } from "@/src/local/offline-calc";
 
 const API = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -95,17 +95,18 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
     }
     return (await findFaultsLocal(q.get("plate") ?? "", q.get("search") ?? "", q.get("exclude") ?? "")) as T;
   }
-  // olio e filtri, economia, piano spese, tarature: dal server se risponde, altrimenti calcolati e salvati sul telefono (nessun avviso)
+  // cassa e portafogli, olio e filtri, economia, piano spese, tarature: dal server se risponde, altrimenti calcolati e salvati sul telefono (nessun avviso)
   if (isOfflineRoute(path)) {
     const isCalWrite = path.startsWith("/api/calibrations") && method !== "GET" && method !== "DELETE";
-    if (API && !isCalWrite && !/\/(wl|cal)_/.test(path)) {
+    if (API && !isCalWrite && !/\/(wl|cal|cl|cr)_/.test(path)) {
       try {
         const v = await requestNow<unknown>(path, init, method);
+        if (path.startsWith("/api/cash")) return (await cashAfterServer(path, v)) as T;
         if (path.startsWith("/api/waste") && v && typeof v === "object") return (await wasteWithServer(v as Record<string, unknown>)) as T;
         if (method === "GET" && /^\/api\/calibrations(\?|$)/.test(path) && Array.isArray(v)) return (await calsWithServer(v as Record<string, unknown>[])) as T;
         return v as T;
       } catch (e) {
-        if (!(unreachable(e) || (e instanceof ApiError && e.status === 404))) throw e;
+        if (!(unreachable(e) || (e instanceof ApiError && (e.status === 404 || (e.status === 409 && path === "/api/cash/rebalance"))))) throw e;
       }
     }
     try {
@@ -273,7 +274,7 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
 
 export async function serverRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!API) {
-    throw new ApiError("Server non raggiungibile: uso i dati salvati sul telefono", 0);
+    throw new ApiError("Dato non ancora presente su questo telefono", 0);
   }
   const token = await getToken();
   const headers: Record<string, string> = {

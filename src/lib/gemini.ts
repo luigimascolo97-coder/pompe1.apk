@@ -18,6 +18,13 @@ const SYSTEM =
   "soprattutto su trattori e mezzi agricoli. Rispondi in italiano, in modo pratico e breve, con passaggi numerati quando servono. " +
   "Se ricevi una foto (codice errore, targhetta, pezzo, guasto) descrivi cosa vedi e cosa controllare. Non inventare codici o prezzi: se non sei sicuro dillo.";
 
+// modello in uso: quello scelto dal selettore, altrimenti il predefinito
+export function geminiModel(): string {
+  const p = getPrefs();
+  const saved = (p.geminiModel || "").trim();
+  return !saved || (!p.geminiModelPicked && OLD_DEFAULTS.includes(saved)) ? DEFAULT_GEMINI_MODEL : saved;
+}
+
 export function geminiKey(): string {
   return (getPrefs().geminiKey || process.env.EXPO_PUBLIC_GEMINI_API_KEY || "").trim();
 }
@@ -28,8 +35,7 @@ type Content = { role: "user" | "model"; parts: Part[] };
 export async function geminiGenerate(contents: Content[], system = SYSTEM, signal?: AbortSignal): Promise<string> {
   const key = geminiKey();
   if (!key) throw new Error("Manca la chiave di Google Gemini: aggiungila in Impostazioni > Diesel AI");
-  const saved = (getPrefs().geminiModel || "").trim();
-  const model = !saved || OLD_DEFAULTS.includes(saved) ? DEFAULT_GEMINI_MODEL : saved;
+  const model = geminiModel();
   let res: Response;
   try {
     res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {

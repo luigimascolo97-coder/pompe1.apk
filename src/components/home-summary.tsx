@@ -10,14 +10,13 @@ import { makeStyles, spacing, fonts, fontSizes, useLook, useTheme } from "@/src/
 type Rec = Record<string, unknown>;
 const eur = (n: number) => `${Math.round(n).toLocaleString("it-IT")} €`;
 
-export function HomeSummary({ oggi, sospesi, scorte }: { oggi: number; sospesi: number; scorte: number }) {
+export function HomeSummary({ oggi, sospesi, scorte, year }: { oggi: number; sospesi: number; scorte: number; year: number }) {
   const styles = useStyles();
   const { colors } = useTheme();
   const look = useLook();
   const router = useRouter();
-  const year = new Date().getFullYear();
   const now = new Date();
-  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`; // mese locale (non UTC)
+  const month = `${year}-${String(now.getMonth() + 1).padStart(2, "0")}`; // mese locale (non UTC)
   const costsQ = useQuery({ queryKey: ["vehicle-costs-summary", year], queryFn: () => api.get<{ total: number; vehicles: Rec[] }>(`/api/vehicles/costs?year=${year}`) });
   const vehicles = costsQ.data?.vehicles ?? [];
   const items = vehicles.flatMap((v) => ((v.items as Rec[]) ?? []));

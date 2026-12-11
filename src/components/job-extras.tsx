@@ -12,6 +12,7 @@ import { eur, parseImporto } from "@/src/lib/format";
 import type { Job, Part, Vehicle } from "@/src/lib/types";
 import { Button, Card, IconButton, Input, MaterialCommunityIcons, SelectSheet } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
+import { availableEquivalents } from "@/src/local/equiv";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
 export function jobTotal(job: Job): number {
@@ -66,13 +67,14 @@ export function JobPartsSection({ job }: { job: Job }) {
   const short = !!selected && (selected.quantity <= 0 || wanted > selected.quantity);
   const eqQ = useQuery({
     queryKey: ["equivalents", selected?.id],
-    queryFn: () => api.get<{ id: string; name: string; quantity: number; warehouse: string; location: string; sale_price: number; matched: { code: string }[] }[]>(`/api/parts/${selected!.id}/equivalents`),
+    // gruppo di equivalenza collegato + articoli che condividono un codice, solo con giacenza
+    queryFn: async () => (await availableEquivalents(selected as never)).map((e) => ({ id: e.id, name: e.name, quantity: e.quantity, warehouse: e.vehicle_id ? (vehiclesQ.data ?? []).find((v) => v.id === e.vehicle_id)?.name ?? "Furgone" : "Officina", location: e.location ?? "", sale_price: e.sale_price ?? 0 })),
     enabled: short,
   });
   const swaps = (eqQ.data ?? []).filter((e) => e.quantity > 0);
   const swapTo = (id: string) => {
     const p = (partsQ.data ?? []).find((x) => x.id === id);
-    if (!p) return;
+    if (!p) return toast.show("Apri il Magazzino per usare questo equivalente", "error");
     setSelected(p);
     setError(null);
     toast.show(`Sostituito con ${p.name}`);

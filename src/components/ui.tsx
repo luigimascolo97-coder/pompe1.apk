@@ -35,6 +35,7 @@ export function Header({
   right,
   leading,
   onTitlePress,
+  onMenu,
   testID,
 }: {
   title: string;
@@ -43,6 +44,7 @@ export function Header({
   right?: ReactNode;
   leading?: ReactNode;
   onTitlePress?: () => void;
+  onMenu?: () => void; // tasto ☰ del menu laterale
   testID?: string;
 }) {
   const insets = useSafeAreaInsets();
@@ -51,6 +53,7 @@ export function Header({
     <View style={[styles.header, { paddingTop: insets.top + 8 }]} testID={testID}>
       <View style={styles.headerRow}>
         {onBack ? <IconButton icon="arrow-left" onPress={onBack} testID="header-back-button" /> : null}
+        {onMenu ? <IconButton icon="menu" onPress={onMenu} testID="header-menu-button" /> : null}
         <Pressable style={styles.headerTitles} onPress={onTitlePress} disabled={!onTitlePress} testID={onTitlePress ? "header-title-button" : undefined}>
           {leading ?? null}
           <View style={{ flex: 1 }}>

@@ -55,9 +55,20 @@ export interface Job {
   parts?: JobPartLine[];
   bench_photos?: { id: string; mime: string; note: string; user_name: string; created_at: string }[];
   needed_parts?: { id: string; part_id: string; name: string; code: string; quantity: number; copied_qty?: number }[];
+  payments?: JobPayment[]; // incassi e acconti
+  paid_amount?: number;
   invoice_id?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+export interface JobPayment {
+  id: string;
+  amount: number;
+  date: string;
+  method: string;
+  note: string;
+  cash_move_id?: string | null;
 }
 
 export interface JobPartLine {

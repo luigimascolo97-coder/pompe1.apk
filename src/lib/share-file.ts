@@ -10,7 +10,7 @@ import { getToken } from "@/src/lib/api";
 const safeName = (n: string) => n.replace(/[^\w.\- ]/g, "_").slice(0, 80) || "file";
 
 async function webBlob(path: string): Promise<Blob> {
-  if (!process.env.EXPO_PUBLIC_BACKEND_URL) throw new Error("File sul server dell'officina: non disponibile in modalità solo telefono");
+  if (!process.env.EXPO_PUBLIC_BACKEND_URL) throw new Error("File non presente su questo telefono");
   const token = await getToken();
   const res = await fetch(`${process.env.EXPO_PUBLIC_BACKEND_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
   if (!res.ok) throw new Error("File non disponibile, riprova");
@@ -29,7 +29,7 @@ function webDownload(blob: Blob, name: string) {
 }
 
 async function nativeFile(path: string, name: string): Promise<File> {
-  if (!process.env.EXPO_PUBLIC_BACKEND_URL) throw new Error("File sul server dell'officina: non disponibile in modalità solo telefono");
+  if (!process.env.EXPO_PUBLIC_BACKEND_URL) throw new Error("File non presente su questo telefono");
   const token = await getToken();
   const dir = new Directory(Paths.cache, "condivisi");
   if (!dir.exists) dir.create({ intermediates: true });

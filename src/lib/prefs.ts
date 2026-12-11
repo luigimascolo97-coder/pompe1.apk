@@ -19,13 +19,14 @@ export interface Prefs {
   msgTemplate: string;
   geminiKey: string; // chiave Google Gemini per Diesel AI (resta sul telefono)
   geminiModel: string;
+  geminiModelPicked: boolean; // modello scelto dal selettore (non un vecchio predefinito)
   warehouseView: "full" | "compact" | "nophoto"; // vista prodotti in Magazzino
 }
 
 export const DEFAULT_TEMPLATE =
   "{officina}\nRiepilogo lavoro per {cliente}\nMezzo: {mezzo}\n{lavoro}\nTotale: {importo}\n\nPagamento con bonifico: IBAN {iban}\nGrazie!";
 
-const DEFAULTS: Prefs = { theme: "dark", weight: "bilanciato", animations: true, haptics: true, deviceName: "", myVat: "", aiVoice: false, uiSize: "standard", minStock: 0, reminderOn: false, reminderTime: "19:00", msgTemplate: DEFAULT_TEMPLATE, geminiKey: "", geminiModel: "", warehouseView: "full" };
+const DEFAULTS: Prefs = { theme: "dark", weight: "bilanciato", animations: true, haptics: true, deviceName: "", myVat: "", aiVoice: false, uiSize: "standard", minStock: 0, reminderOn: false, reminderTime: "19:00", msgTemplate: DEFAULT_TEMPLATE, geminiKey: "", geminiModel: "", geminiModelPicked: false, warehouseView: "full" };
 const KEY = "app_prefs_v1";
 let state: Prefs = DEFAULTS;
 const listeners = new Set<() => void>();
