@@ -54,6 +54,7 @@ function MagazzinoFurgone() {
         title="Magazzino mezzo"
         subtitle={`${vehicleQ.data?.name ?? ""}${vehicleQ.data?.plate ? ` · ${vehicleQ.data.plate}` : ""} · ${pezzi} pz · ${eur(valore)}`}
         onBack={() => safeBack(router)}
+        right={<IconButton icon="pencil-outline" onPress={() => router.push(`/veicolo/${id}`)} testID="furgone-edit" />}
       />
       {q.isLoading ? (
         <LoadingView />

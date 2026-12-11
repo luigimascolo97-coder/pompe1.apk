@@ -92,7 +92,7 @@ function Intervento() {
 
   const addPhoto = async (f: PickedFile) => {
     try {
-      const uri = await keepPhoto(f.uri);
+      const uri = await keepPhoto(f.uri, "intervento");
       setD((cur) => (cur ? { ...cur, photos: [...(cur.photos ?? []), uri] } : cur));
     } catch (e) {
       toast.show(e instanceof Error ? e.message : "Foto non salvata", "error");

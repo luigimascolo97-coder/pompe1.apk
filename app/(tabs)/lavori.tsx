@@ -63,6 +63,17 @@ function Lavori() {
   const [urgentFirst, setUrgentFirst] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
+  // promemoria "Da fatturare" / "Non da fatturare" (nessuna fattura viene emessa)
+  const setInvoiceFlag = async (job: Job, to_invoice: boolean) => {
+    qc.setQueryData<Job[]>(["jobs"], (old) => (old ?? []).map((j) => (j.id === job.id ? { ...j, to_invoice } : j)));
+    try {
+      await api.patch(`/api/jobs/${job.id}`, { to_invoice });
+      toast.show(to_invoice ? "Segnato da fatturare" : "Segnato non da fatturare");
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "Non salvato", "error");
+    }
+    void qc.invalidateQueries({ queryKey: ["jobs"] });
+  };
   // salva subito la priorità senza aprire la scheda (aggiornamento immediato in lista)
   const setPriority = async (job: Job, priority: string) => {
     qc.setQueryData<Job[]>(["jobs"], (old) => (old ?? []).map((j) => (j.id === job.id ? { ...j, priority } : j)));
@@ -130,7 +141,7 @@ function Lavori() {
             keyExtractor={(item) => item.id}
             contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: 130 + bottomChrome }}
             refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor={colors.brandPrimary} />}
-            renderItem={({ item }) => <JobCard job={item} onPress={() => router.push(`/lavoro/${item.id}`)} onPriority={(p) => void setPriority(item, p)} />}
+            renderItem={({ item }) => <JobCard job={item} onPress={() => router.push(`/lavoro/${item.id}`)} onPriority={(p) => void setPriority(item, p)} onInvoiceFlag={(v) => void setInvoiceFlag(item, v)} />}
             ListHeaderComponent={<SyncBanner />}
             ListEmptyComponent={
               <EmptyState
@@ -153,7 +164,7 @@ function Lavori() {
   );
 }
 
-export function JobCard({ job, onPress, onPriority }: { job: Job; onPress: () => void; onPriority?: (p: string) => void }) {
+export function JobCard({ job, onPress, onPriority, onInvoiceFlag }: { job: Job; onPress: () => void; onPriority?: (p: string) => void; onInvoiceFlag?: (v: boolean) => void }) {
   const styles = useStyles();
   const [picking, setPicking] = useState(false);
   const prio = prioOf(job.priority);
@@ -184,6 +195,11 @@ export function JobCard({ job, onPress, onPriority }: { job: Job; onPress: () =>
         <View style={styles.rightCol}>
           <Badge label={JOB_STATUS_LABELS[job.status] ?? String(job.status)} tone={STATUS_TONES[job.status] ?? "neutral"} testID={`job-status-${job.id}`} />
           {job.price > 0 ? <Text style={styles.price}>{eur(job.price)}</Text> : null}
+          {onInvoiceFlag ? (
+            <Pressable onPress={() => onInvoiceFlag(!job.to_invoice)} hitSlop={14} style={{ minHeight: 32, justifyContent: "center" }} accessibilityRole="button" testID={`job-invoice-${job.id}`}>
+              <Badge label={job.to_invoice ? "Da fatturare" : job.to_invoice === false ? "Non da fatturare" : "Fattura? ▾"} tone={job.to_invoice ? "warning" : "neutral"} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
       {picking && onPriority ? (

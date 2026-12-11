@@ -235,6 +235,7 @@ function Dashboard() {
               <QuickAction icon="package-variant" label="Ricambio" onPress={() => router.push("/ricambio/nuova")} testID="quick-nuovo-ricambio" />
               <QuickAction icon="file-table-outline" label="Tarature" onPress={() => router.push("/tarature")} testID="quick-tarature" />
               <QuickAction icon="calendar-month-outline" label="Calendario" onPress={() => router.push("/calendario")} testID="quick-calendario" />
+              <QuickAction icon="swap-vertical-bold" label="Entrate e Uscite" onPress={() => router.push("/entrate-uscite")} testID="quick-eu-small" />
               <QuickAction icon="cash-multiple" label="Spese" onPress={() => router.push("/spese")} testID="quick-spese" />
               <QuickAction icon="oil" label="Olio e filtri" onPress={() => router.push("/rifiuti")} testID="quick-rifiuti" />
               <QuickAction icon="truck-outline" label="Flotta" onPress={() => router.push("/flotta")} testID="quick-flotta" />

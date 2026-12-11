@@ -12,7 +12,8 @@ import { authHeaders, openAuthedFile, readError } from "@/src/lib/files";
 import { shareAuthedFile } from "@/src/lib/share-file";
 import { safeBack } from "@/src/navigation";
 import { uploadForm } from "@/src/utils/upload";
-import { Button, ConfirmDialog, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView, MaterialCommunityIcons, Screen } from "@/src/components/ui";
+import { Button, Chip, ChipRow, ConfirmDialog, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView, MaterialCommunityIcons, Screen } from "@/src/components/ui";
+import { TechArchive } from "@/src/components/tech-archive";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -45,6 +46,7 @@ function Tarature() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<"correnti" | "storiche" | "teoria">("correnti");
   // aperta dal lavoro con ?code=: apre subito il caricamento con il codice pompa già compilato
   const { code: codeParam } = useLocalSearchParams<{ code?: string }>();
   const [uploadOpen, setUploadOpen] = useState(!!codeParam);
@@ -83,7 +85,13 @@ function Tarature() {
 
   return (
     <Screen testID="tarature-screen">
-      <Header title="Tarature" subtitle={search.trim() ? `${filtered.length} di ${q.data?.length ?? 0} tabelle` : `${q.data?.length ?? 0} tabelle · ordinate per codice pompa`} onBack={() => safeBack(router)} />
+      <Header title="Tarature" subtitle={tab !== "correnti" ? (tab === "storiche" ? "Tarature storiche da slide e documenti" : "Teoria e documenti pompe / iniettori") : search.trim() ? `${filtered.length} di ${q.data?.length ?? 0} tabelle` : `${q.data?.length ?? 0} tabelle · ordinate per codice pompa`} onBack={() => safeBack(router)} />
+      <ChipRow>
+        <Chip label="Correnti" selected={tab === "correnti"} onPress={() => setTab("correnti")} testID="tarature-tab-correnti" />
+        <Chip label="Storiche (slide)" selected={tab === "storiche"} onPress={() => setTab("storiche")} testID="tarature-tab-storiche" />
+        <Chip label="Teoria e documenti" selected={tab === "teoria"} onPress={() => setTab("teoria")} testID="tarature-tab-teoria" />
+      </ChipRow>
+      {tab !== "correnti" ? <TechArchive key={tab} kind={tab === "storiche" ? "storica" : "teoria"} /> : <>
       <View style={styles.searchWrap}>
         <Input testID="tarature-search-input" placeholder="Cerca codice pompa (es. 3942F210)" value={search} onChangeText={setSearch} autoCapitalize="characters" clearButtonMode="while-editing" />
       </View>
@@ -149,6 +157,7 @@ function Tarature() {
         onCancel={() => setToDelete(null)}
         loading={del.isPending}
       />
+      </>}
     </Screen>
   );
 }

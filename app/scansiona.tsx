@@ -124,7 +124,7 @@ function Scansiona() {
   };
 
   const openCamera = async () => {
-    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8 });
+    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.6 });
     if (!r.canceled && r.assets[0]) read({ uri: r.assets[0].uri, name: r.assets[0].fileName || "documento.jpg", mimeType: r.assets[0].mimeType || "image/jpeg" });
   };
   const takePhoto = async () => {
@@ -141,7 +141,7 @@ function Scansiona() {
     setGate(perm.canAskAgain ? "explain" : "blocked");
   };
   const fromLibrary = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8 });
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6 });
     if (!r.canceled && r.assets[0]) read({ uri: r.assets[0].uri, name: r.assets[0].fileName || "documento.jpg", mimeType: r.assets[0].mimeType || "image/jpeg" });
   };
   const fromPdf = async () => {
