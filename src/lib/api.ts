@@ -79,6 +79,27 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
   const init: RequestInit = { ...rawInit, body: r.bodyText };
   const queueable = O.canQueue(method, path);
   const bodyObj = () => (init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null);
+  // nessun server configurato: lavori, clienti, fatture e spese vivono solo sul telefono (salvataggio definitivo, niente coda)
+  if (queueable && !API && !path.startsWith("/api/cash/")) {
+    if (path.startsWith("/api/vehicles/")) {
+      const local = await localFirst<T>(path, init);
+      if (local.hit) return local.value as T;
+    }
+    return (await O.enqueue(method, path, bodyObj(), currentUser, true)) as T;
+  }
+  // record arrivato da un altro dispositivo (unione JSON) e assente sul server: modifiche ed eliminazioni restano sul telefono
+  const own = !queueable ? null : path.match(/^(\/api\/(?:jobs|customers|invoices|expenses)\/[^/?]+)(?:\/(?:parts|payments|pay)(?:\/[^/?]+)?)?$/);
+  if (own && (method !== "POST" || /\/(parts|payments|pay)$/.test(path))) {
+    const c = (await storage.getItem(`cache:${own[1]}`, null as never)) as Record<string, unknown> | null;
+    if (c?._merged && !c.pending) {
+      try {
+        return await requestNow<T>(path, init, method);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 400 || unreachable(e))) return (await O.enqueue(method, path, bodyObj(), currentUser, true)) as T;
+        throw e;
+      }
+    }
+  }
   // lavori e clienti: se c'è già una coda (o un id provvisorio) la modifica si accoda per non cambiare l'ordine
   if (queueable && (await O.mustQueue(path, String(init.body ?? "")))) {
     const value = await O.enqueue(method, path, bodyObj(), currentUser);
@@ -135,7 +156,7 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
         return kept as T;
       }
       // scheda singola (lavoro/cliente) unita da file e più recente di quella del server: tengo quella
-      if (/^\/api\/(jobs|customers)\/[^/?]+$/.test(path) && value && typeof value === "object") {
+      if (/^\/api\/(jobs|customers|invoices|expenses)\/[^/?]+$/.test(path) && value && typeof value === "object") {
         const c = (await storage.getItem(`cache:${path}`, null as never)) as Record<string, unknown> | null;
         if (c?._merged && ts(c) > ts(value as Record<string, unknown>)) return c as T;
       }
@@ -145,7 +166,7 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
     return value;
   } catch (e) {
     // lavoro/cliente arrivato da un altro dispositivo e non ancora sul server: uso la copia del telefono
-    if (method === "GET" && e instanceof ApiError && (e.status === 400 || e.status === 404) && /^\/api\/(jobs|customers)\/[^/?]+$/.test(path)) {
+    if (method === "GET" && e instanceof ApiError && (e.status === 400 || e.status === 404) && /^\/api\/(jobs|customers|invoices|expenses)\/[^/?]+$/.test(path)) {
       const c = (await storage.getItem(`cache:${path}`, null as never)) as (T & { _merged?: boolean }) | null;
       if (c?._merged) return c;
     }

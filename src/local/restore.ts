@@ -108,7 +108,8 @@ export async function restoreServerDumpLocally(dump: Record<string, unknown[]>, 
   await cache("/api/customers", customers);
   await cache("/api/vehicles", vehicles);
   await cache("/api/jobs", jobs);
-  await cache("/api/invoices", unionById(await old<Doc>("/api/invoices"), list(dump, "invoices")).list);
+  const invoices = unionById(await old<Doc>("/api/invoices"), list(dump, "invoices")).list;
+  await cache("/api/invoices", invoices);
   const oldExp = merge ? (((await storage.getItem("cache:/api/expenses", null as never)) as { items?: Doc[] } | null)?.items ?? []) : [];
   const expenses = unionById(oldExp, list(dump, "expenses")).list;
   await cache("/api/expenses", { items: expenses, total: expenses.reduce((a, e) => a + Number(e.amount ?? 0), 0), paid_total: 0 });
@@ -117,6 +118,8 @@ export async function restoreServerDumpLocally(dump: Record<string, unknown[]>, 
   await restoreExtra(list(dump, "suppliers"), list(dump, "vehicle_costs"), merge); // fornitori e gasolio sul telefono
   for (const j of jobs) await cache(`/api/jobs/${j.id}`, j);
   for (const c of customers) await cache(`/api/customers/${c.id}`, c);
+  for (const i of invoices) await cache(`/api/invoices/${i.id}`, i);
+  for (const x of expenses) await cache(`/api/expenses/${x.id}`, x);
   return { ricambi: parts.length, nuovi_ricambi: partsAdded, clienti: customers.length, lavori: jobs.length, nuovi_lavori: jobsU.added, mezzi: vehicles.length, piu_recenti_tenuti: jobsU.kept + partsKept + custU.kept };
 }
 

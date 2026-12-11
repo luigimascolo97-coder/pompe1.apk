@@ -233,8 +233,10 @@ export async function hasPending() {
 type User = { name?: string; email?: string } | null;
 
 // Salva l'operazione in coda, aggiorna le copie e restituisce il risultato che darebbe il server.
-export async function enqueue(method: string, path: string, body: Record<string, unknown> | null, user: User): Promise<unknown> {
+// localOnly: nessun server (o record presente solo sul telefono): la modifica è definitiva sul telefono, niente coda d'invio
+export async function enqueue(method: string, path: string, body: Record<string, unknown> | null, user: User, localOnly = false): Promise<unknown> {
   await load();
+  const flag = localOnly ? false : true;
   const op: Op = { id: rand(), method, path, body, label: "", at: nowIso() };
   const seg = path.split("/"); // ["", "api", "jobs", id, "parts", line]
   // rifornimenti, movimenti di cassa e promemoria: solo in coda (le schermate si aggiornano all'invio)
@@ -258,13 +260,13 @@ export async function enqueue(method: string, path: string, body: Record<string,
     const t = nowIso();
     let doc: Doc;
     if (res === "customers") {
-      doc = { company: "", phone: "", email: "", piva: "", address: "", notes: "", ...body, id: tmp, created_at: t, spent: 0, pending: true };
+      doc = { company: "", phone: "", email: "", piva: "", address: "", notes: "", ...body, id: tmp, created_at: t, spent: 0, pending: flag };
     } else if (res === "jobs") {
       const cust = await findCached("/api/customers", String(body?.customer_id));
       doc = {
         vehicle: "", plate: "", work_type: "altro", description: "", scheduled_date: null, priority: "normale", price: 0, notes: "", pump_code: "",
         fault: "", error_codes: [], solution: "", labor_hours: null, external_costs: 0, parts: [], needed_parts: [], bench_photos: [], invoice_id: null,
-        ...body, id: tmp, customer_name: String(cust?.name ?? ""), status: "da_fare", created_at: t, updated_at: t, pending: true,
+        ...body, id: tmp, customer_name: String(cust?.name ?? ""), status: "da_fare", created_at: t, updated_at: t, pending: flag,
       };
     } else if (res === "invoices") {
       if (!(Number(body?.amount) > 0)) throw new ApiError("L'importo deve essere maggiore di zero", 400);
@@ -273,10 +275,10 @@ export async function enqueue(method: string, path: string, body: Record<string,
       doc = {
         notes: "", ...body, id: tmp, number: "Provvisoria", customer_id: body?.customer_id || null,
         customer_name: String(cust?.name || body?.customer_name || "Cliente occasionale"), issue_date: body?.issue_date || today, due_date: body?.due_date || due,
-        amount: Math.round(Number(body?.amount) * 100) / 100, paid_amount: 0, status: "in_attesa", payments: [], job_id: null, created_at: t, pending: true,
+        amount: Math.round(Number(body?.amount) * 100) / 100, paid_amount: 0, status: "in_attesa", payments: [], job_id: null, created_at: t, pending: flag,
       };
     } else {
-      doc = { title: "", notes: "", supplier: "", recurrence: "none", ...body, id: tmp, paid: false, paid_date: null, has_attachment: false, created_at: t, pending: true };
+      doc = { title: "", notes: "", supplier: "", recurrence: "none", ...body, id: tmp, paid: false, paid_date: null, has_attachment: false, created_at: t, pending: flag };
     }
     op.label = `Nuovo ${NAMES[res]} ${who(doc)}`.trim().replace("Nuovo fattura", "Nuova fattura").replace("Nuovo spesa", "Nuova spesa");
     await upsertInLists(base, doc, true);
@@ -284,7 +286,7 @@ export async function enqueue(method: string, path: string, body: Record<string,
   } else if (method === "PATCH") {
     const cur = await findCached(base, id);
     if (!cur) throw new ApiError("Senza rete: apri prima la scheda quando sei online", 0);
-    const doc: Doc = { ...cur, ...body, id, pending: true };
+    const doc: Doc = { ...cur, ...body, id, updated_at: nowIso(), pending: flag };
     if ((res === "jobs" || res === "invoices") && body?.customer_id && body.customer_id !== cur.customer_id) {
       doc.customer_name = String((await findCached("/api/customers", String(body.customer_id)))?.name ?? cur.customer_name ?? "");
     }
@@ -306,7 +308,7 @@ export async function enqueue(method: string, path: string, body: Record<string,
     if (amount > residuo + 0.005) throw new ApiError(`L'importo supera il saldo residuo (€ ${residuo.toFixed(2)})`, 400);
     const paid = Math.round((Number(cur.paid_amount || 0) + amount) * 100) / 100;
     const payments = [...((cur.payments as Doc[]) ?? []), { id: TMP + rand(), amount, date: body?.date || today, method: body?.method, note: body?.note ?? "" }];
-    const doc: Doc = { ...cur, payments, paid_amount: paid, status: paid >= Number(cur.amount) - 0.005 ? "pagata" : cur.status, pending: true };
+    const doc: Doc = { ...cur, payments, paid_amount: paid, status: paid >= Number(cur.amount) - 0.005 ? "pagata" : cur.status, pending: flag };
     op.label = `Incasso ${amount.toFixed(2)} € fattura ${who(cur)}`.trim();
     await upsertInLists(base, doc, false);
     result = doc;
@@ -314,7 +316,7 @@ export async function enqueue(method: string, path: string, body: Record<string,
     const cur = await findCached(base, id);
     if (!cur) throw new ApiError("Senza rete: apri prima le spese quando sei online", 0);
     if (cur.paid) throw new ApiError("Spesa già pagata", 409);
-    const doc: Doc = { ...cur, paid: true, paid_date: today, pending: true };
+    const doc: Doc = { ...cur, paid: true, paid_date: today, pending: flag };
     op.label = `Pagata spesa ${who(cur)}`.trim();
     await upsertInLists(base, doc, false);
     result = { expense: doc, next: null }; // la prossima scadenza delle ricorrenti la crea il server all'invio
@@ -343,7 +345,7 @@ export async function enqueue(method: string, path: string, body: Record<string,
         line = { id: "", part_id: partId, quantity: qty, name: String(p?.name ?? "Ricambio"), code: String(p?.code ?? ""), warehouse: p?.vehicle_id ? "Furgone" : "Officina", unit_price: Number(p?.sale_price ?? 0) };
       }
       line.id = TMP + rand();
-      line.pending = true;
+      line.pending = flag;
       op.tmpLine = line.id;
       lines.push(line);
       op.label = `Ricambio ${line.name} → lavoro ${job.customer_name ?? ""}`.trim();
@@ -355,9 +357,19 @@ export async function enqueue(method: string, path: string, body: Record<string,
       lines.splice(lines.indexOf(line), 1);
       op.label = `Togli ${line.name ?? "ricambio"} dal lavoro ${job.customer_name ?? ""}`.trim();
     }
-    const doc: Doc = { ...job, parts: lines, pending: true };
+    const doc: Doc = { ...job, parts: lines, pending: flag };
     await upsertInLists("/api/jobs", doc, false);
     result = doc;
+  }
+  if (localOnly) {
+    // senza server: il numero provvisorio diventa definitivo e resta sul telefono (segnato come "unito" per non sparire)
+    if (result && typeof result === "object" && "id" in (result as Doc)) {
+      const d = result as Doc;
+      d._merged = true;
+      await upsertInLists(base, d, false);
+    }
+    listeners.forEach((l) => l());
+    return result;
   }
   queue!.push(op);
   await persist();

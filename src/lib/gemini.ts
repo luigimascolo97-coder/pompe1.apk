@@ -7,9 +7,11 @@ import { Platform } from "react-native";
 import { getPrefs } from "@/src/lib/prefs";
 import { storage } from "@/src/utils/storage";
 import { keepPhoto, photoUri } from "@/src/local/photos";
+import { ACTIONS_PROMPT, buildDataContext, prepareActions, runActions, splitActions, type AiAction } from "@/src/lib/gemini-actions";
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const OLD_DEFAULTS = ["gemini-2.5-flash"]; // vecchio predefinito salvato: passa al nuovo
 
 const SYSTEM =
   "Sei Diesel AI, l'assistente di un'officina italiana specializzata in pompe d'iniezione, iniettori e iniezione diesel, " +
@@ -26,7 +28,8 @@ type Content = { role: "user" | "model"; parts: Part[] };
 export async function geminiGenerate(contents: Content[], system = SYSTEM, signal?: AbortSignal): Promise<string> {
   const key = geminiKey();
   if (!key) throw new Error("Manca la chiave di Google Gemini: aggiungila in Impostazioni > Diesel AI");
-  const model = (getPrefs().geminiModel || DEFAULT_GEMINI_MODEL).trim();
+  const saved = (getPrefs().geminiModel || "").trim();
+  const model = !saved || OLD_DEFAULTS.includes(saved) ? DEFAULT_GEMINI_MODEL : saved;
   let res: Response;
   try {
     res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
@@ -106,6 +109,9 @@ export interface LocalMsg {
   has_image: boolean;
   image?: string; // foto salvata nella cartella permanente
   tools: { tool: string; text: string }[];
+  actions?: AiAction[];
+  actions_status?: "pending" | "done" | "cancelled" | null;
+  action_results?: { id: string; ok: boolean; message: string }[];
   created_at: string;
 }
 const THREADS = "ai_threads_v1";
@@ -140,19 +146,39 @@ export async function chatLocal(threadId: string, text: string, image: { uri: st
     tools.push({ tool: "ricorda", text: "Salvato in memoria" });
   }
   const mem = (await listMemory()).map((m) => `- ${m.text}`).join("\n");
-  const history: Content[] = raw.slice(-20).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.content || "(foto)" }] }));
-  const parts: Part[] = [{ text: text || "Guarda questa foto e dimmi cosa vedi e cosa controllare." }];
+  const history: Content[] = raw.slice(-20).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.content || "(allegato)" }] }));
+  const isDoc = !!image && !(image.mimeType || "image/jpeg").startsWith("image/");
+  const parts: Part[] = [{ text: text || (isDoc ? "Leggi questo documento: estrai articoli, quantità, prezzi e fornitore e confrontali con il magazzino." : "Guarda questa foto e dimmi cosa vedi e cosa controllare.") }];
   if (image) parts.unshift({ inline_data: { mime_type: image.mimeType || "image/jpeg", data: await fileBase64(image.uri) } });
-  const reply = await geminiGenerate([...history, { role: "user", parts }], mem ? `${SYSTEM}\nCose da ricordare sull'officina:\n${mem}` : SYSTEM, signal);
+  const data = await buildDataContext();
+  const system = `${SYSTEM}${mem ? `\nCose da ricordare sull'officina:\n${mem}` : ""}\n${ACTIONS_PROMPT}\nDATI DEL TELEFONO:\n${data}`;
+  const full = await geminiGenerate([...history, { role: "user", parts }], system, signal);
+  const split = splitActions(full);
+  const prep = await prepareActions(split.payload);
+  const reply = (split.text + prep.note).trim() || "Ecco le operazioni proposte.";
+  if (prep.actions.length) tools.push({ tool: "modifica_dati", text: `${prep.actions.length} operazioni da confermare` });
 
   const now = new Date().toISOString();
-  const saved = image ? await keepPhoto(image.uri).catch(() => undefined) : undefined;
-  const user: LocalMsg = { id: rid(), role: "user", content: text || "Guarda questa foto", has_image: !!image, image: saved, tools: [], created_at: now };
-  const message: LocalMsg = { id: rid(), role: "assistant", content: reply, has_image: false, tools, created_at: now };
+  const saved = image && !isDoc ? await keepPhoto(image.uri).catch(() => undefined) : undefined;
+  const user: LocalMsg = { id: rid(), role: "user", content: text || (isDoc ? "Leggi questo documento" : "Guarda questa foto"), has_image: !!image && !isDoc, image: isDoc ? undefined : saved, tools: [], created_at: now };
+  const message: LocalMsg = { id: rid(), role: "assistant", content: reply, has_image: false, tools, created_at: now, ...(prep.actions.length ? { actions: prep.actions, actions_status: "pending" as const } : {}) };
   await storage.setItem(`ai_msgs_${threadId}`, [...raw, user, message].slice(-200) as never);
   const threads = await listThreads();
   const cur = threads.find((t) => t.id === threadId);
   const title = cur && cur.title !== "Nuova conversazione" ? cur.title : (text || "Foto").slice(0, 60);
   await storage.setItem(THREADS, [{ id: threadId, title, last: reply.slice(0, 120), updated_at: now }, ...threads.filter((t) => t.id !== threadId)] as never);
   return { user: { ...user, image: photoUri(saved) ?? undefined }, message, title };
+}
+
+// conferma (solo le operazioni scelte) o annulla le proposte di un messaggio: è l'unico punto in cui Diesel AI scrive dati
+export async function decideActions(threadId: string, messageId: string, confirm: boolean, chosen: string[]) {
+  const raw = ((await storage.getItem(`ai_msgs_${threadId}`, null as never)) as LocalMsg[] | null) ?? [];
+  const msg = raw.find((m) => m.id === messageId);
+  if (!msg?.actions?.length || msg.actions_status !== "pending") throw new Error("Operazioni già decise");
+  const pick = msg.actions.filter((a) => chosen.includes(a.id));
+  const results = confirm ? await runActions(pick) : [];
+  msg.actions_status = confirm ? "done" : "cancelled";
+  msg.action_results = confirm ? [...results, ...msg.actions.filter((a) => !chosen.includes(a.id)).map((a) => ({ id: a.id, ok: false, message: "Esclusa" }))] : [];
+  await storage.setItem(`ai_msgs_${threadId}`, raw as never);
+  return { status: msg.actions_status, results };
 }

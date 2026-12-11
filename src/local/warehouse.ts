@@ -34,6 +34,12 @@ function findTwin(parts: LPart[], part: Pick<LPart, "name" | "code" | "alt_codes
   return byCode ?? byName;
 }
 
+// stesso prodotto nel magazzino officina (per Diesel AI: confronto prezzi da fattura)
+export async function officinaMatch(name: string, code: string): Promise<LPart | undefined> {
+  return findTwin((await db()).parts, { name, code, alt_codes: [] }, null);
+}
+
+
 function ensureWorkshopCard(parts: LPart[], van: LPart): LPart {
   let t = findTwin(parts, van, null);
   if (!t) {
