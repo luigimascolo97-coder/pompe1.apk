@@ -19,6 +19,7 @@ import type { CashOverview } from "@/app/cassa";
 import { usesNativeTabs } from "@/src/navigation";
 import { Badge, Card, Header, IconButton, LoadingView, MaterialCommunityIcons, SectionTitle } from "@/src/components/ui";
 import { EveningReminder } from "@/src/components/evening-reminder";
+import { HomeSummary } from "@/src/components/home-summary";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
 const EMPTY_STATS = { inventario_furgone: [], scorte_basse: [], scorte_basse_count: 0, prossimi_lavori: [], lavori_sospesi: [], lavori_oggi: 0 } as unknown as DashboardStats;
@@ -88,6 +89,7 @@ function Dashboard() {
           {/* Il furgone */}
           <SyncBanner auto />
           <EveningReminder sospesi={sospesi.length} cashDue={cashBadge} />
+          <HomeSummary oggi={stats.lavori_oggi ?? 0} sospesi={sospesi.length} scorte={stats.scorte_basse_count ?? 0} />
           <Pressable onPress={openVan} testID="home-furgone-card" style={({ pressed }) => [styles.hero, { backgroundColor: colors.brandPrimary }, pressed && { opacity: 0.85 }]}>
             <MaterialCommunityIcons name="van-utility" size={40} color={colors.onBrandPrimary} />
             <View style={{ flex: 1 }}>
@@ -117,6 +119,8 @@ function Dashboard() {
             <BigAction icon="gas-station" label="Gasolio" onPress={() => (van ? setFuelOpen(true) : openVan())} testID="quick-gasolio" />
             <BigAction icon="wallet-outline" label="Cassa e portafogli" onPress={() => router.push("/cassa")} testID="quick-cassa" badge={cashBadge} />
             <BigAction icon="clipboard-check-outline" label="Inventario furgone" onPress={() => (van ? router.push(`/inventario/${van.id}`) : openVan())} testID="quick-inventario" />
+            <BigAction icon="file-document-outline" label="Carica fattura" onPress={() => router.push("/importa-fattura")} testID="quick-fattura" />
+            <BigAction icon="check-decagram-outline" label="Controllo archivio" onPress={() => router.push("/controllo")} testID="quick-controllo" />
           </View>
 
           {/* Lavori in sospeso */}

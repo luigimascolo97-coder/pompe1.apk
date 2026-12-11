@@ -14,7 +14,7 @@ import { loadPrefs } from "@/src/lib/prefs";
 import { autoLocalWarehouse } from "@/src/components/local-warehouse-card";
 import { StatusBar } from "expo-status-bar";
 import { queryClient } from "@/src/query-client";
-import { useTheme } from "@/src/theme";
+import { useLook, useTheme } from "@/src/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -24,6 +24,7 @@ LogBox.ignoreAllLogs(true)
 
 export default function RootLayout() {
   const { colors, scheme } = useTheme();
+  const look = useLook();
   useEffect(() => {
     void loadPrefs();
     void autoLocalWarehouse(); // magazzino sul telefono in automatico (la prima volta che c'è rete)
@@ -56,6 +57,8 @@ export default function RootLayout() {
                   screenOptions={{
                     headerShown: false,
                     contentStyle: { backgroundColor: colors.surface },
+                    animation: look.motion ? (look.weight === "ricco" ? "slide_from_right" : "fade") : "none",
+                    animationDuration: look.duration || undefined,
                   }}
                 />
               </ToastProvider>

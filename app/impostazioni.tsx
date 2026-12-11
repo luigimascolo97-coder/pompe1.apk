@@ -18,7 +18,8 @@ import { MessageTemplateEditor } from "@/src/components/message-template";
 import { GeminiSettings } from "@/src/components/gemini-settings";
 import { setPrefs, usePrefs, type Prefs } from "@/src/lib/prefs";
 
-const THEME_LABELS: Record<Prefs["theme"], string> = { dark: "Scuro", light: "Chiaro", system: "Automatico" };
+const THEME_LABELS: Record<Prefs["theme"], string> = { dark: "Scuro", light: "Chiaro", tecnico: "Tecnico", contrasto: "Alto contrasto", system: "Automatico" };
+const WEIGHT_LABELS: Record<Prefs["weight"], string> = { leggero: "Leggero / Veloce", bilanciato: "Bilanciato", ricco: "Ricco / Moderno" };
 
 const ROLE_LABELS: Record<Role, string> = { admin: "Titolare", tecnico: "Tecnico", dipendente: "Tecnico", amministrazione: "Amministrazione" };
 import { Badge, Button, Card, Chip, Header, IconButton, Input, LoadingView, MaterialCommunityIcons, Screen, SectionTitle } from "@/src/components/ui";
@@ -77,14 +78,31 @@ function Impostazioni() {
         </View>
       </Card>
 
-      <SettingsSection title="Aspetto e schermo" sub={`${THEME_LABELS[prefs.theme]} · ${prefs.uiSize === "large" ? "Grande" : "Standard"}`} icon="palette-outline" testID="sec-aspetto" defaultOpen>
+      <SettingsSection title="Aspetto e schermo" sub={`${THEME_LABELS[prefs.theme]} · ${WEIGHT_LABELS[prefs.weight]} · ${prefs.uiSize === "large" ? "Grande" : "Standard"}`} icon="palette-outline" testID="sec-aspetto" defaultOpen>
         <Text style={styles.secLabel}>Tema</Text>
         <View style={styles.chips}>
-          {(["dark", "light", "system"] as const).map((t) => (
+          {(["dark", "light", "tecnico", "contrasto", "system"] as const).map((t) => (
             <Chip key={t} label={THEME_LABELS[t]} selected={prefs.theme === t} onPress={() => void setPrefs({ theme: t })} testID={`theme-${t}`} />
           ))}
         </View>
-        <Text style={styles.sub}>Scuro per l&apos;officina, Chiaro per leggere bene al sole in campo, Automatico segue il telefono.</Text>
+        <Text style={styles.sub}>Scuro per l&apos;officina, Chiaro al sole in campo, Tecnico blu-ciano, Alto contrasto per la massima leggibilità; Automatico segue il telefono.</Text>
+        <Text style={styles.secLabel}>Peso grafico</Text>
+        <View style={styles.chips}>
+          {(["leggero", "bilanciato", "ricco"] as const).map((w) => (
+            <Chip key={w} label={WEIGHT_LABELS[w]} selected={prefs.weight === w} onPress={() => void setPrefs({ weight: w })} testID={`weight-${w}`} />
+          ))}
+        </View>
+        <Text style={styles.sub}>
+          {prefs.weight === "leggero" ? "Niente ombre né animazioni: massima reattività anche su tablet economici." : prefs.weight === "ricco" ? "Ombre morbide, transizioni fluide e micro-animazioni al tocco." : "Ombre leggere e transizioni brevi: il giusto compromesso."}
+        </Text>
+        <View style={styles.rowBetween}>
+          <Text style={[styles.name, { flex: 1, fontSize: fontSizes.base }]}>Animazioni dell&apos;interfaccia</Text>
+          <Switch value={prefs.animations} onValueChange={(v) => void setPrefs({ animations: v })} trackColor={{ true: colors.brandPrimary, false: colors.surfaceTertiary }} thumbColor={colors.onSurface} testID="switch-animations" />
+        </View>
+        <View style={styles.rowBetween}>
+          <Text style={[styles.name, { flex: 1, fontSize: fontSizes.base }]}>Vibrazione alla conferma</Text>
+          <Switch value={prefs.haptics} onValueChange={(v) => void setPrefs({ haptics: v })} trackColor={{ true: colors.brandPrimary, false: colors.surfaceTertiary }} thumbColor={colors.onSurface} testID="switch-haptics" />
+        </View>
         <Text style={styles.secLabel}>Dimensione interfaccia</Text>
         <View style={styles.chips}>
           <Chip label="Standard" selected={prefs.uiSize === "standard"} onPress={() => void setPrefs({ uiSize: "standard" })} testID="size-standard" />
@@ -134,6 +152,7 @@ function Impostazioni() {
         <Button label="Esporta dati (Excel / PDF)" icon="file-export-outline" variant="secondary" onPress={() => router.push("/esporta")} testID="link-esporta" />
         <Button label="Dashboard economica" icon="chart-areaspline" variant="secondary" onPress={() => router.push("/economia")} testID="link-economia" />
         {isAdmin ? <Button label="Registro attività" icon="clipboard-text-clock-outline" variant="secondary" onPress={() => router.push("/registro")} testID="link-registro" /> : null}
+              <Button label="Controllo archivio (doppioni, prezzi, schede incomplete)" icon="check-decagram-outline" variant="secondary" onPress={() => router.push("/controllo")} testID="settings-controllo" />
       </SettingsSection>
 
       <SettingsSection title="Offline e sicurezza" sub="Accesso diretto · PIN facoltativo · magazzino sul telefono" icon="shield-lock-outline" testID="sec-offline">

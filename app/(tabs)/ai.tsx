@@ -41,6 +41,7 @@ const SUGGESTIONS = [
   { icon: "engine-outline", text: "Diagnosi: la pompa d'iniezione ha questo sintomo: " },
   { icon: "file-document-outline", text: "Ti mando la fattura: carica gli articoli in Officina e confronta i prezzi " },
   { icon: "clipboard-check-outline", text: "Controlla il magazzino: scorte sotto il minimo e prezzi di vendita sotto l'acquisto" },
+  { icon: "gas-station", text: "Analizza rifornimenti e costi dei mezzi di quest'anno: consumi, €/litro e voci strane" },
   { icon: "chart-line", text: "Dammi 3 consigli per far rendere di più l'officina questo mese" },
 ];
 
