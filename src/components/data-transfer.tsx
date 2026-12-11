@@ -47,15 +47,17 @@ export function DataTransfer() {
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [word, setWord] = useState("");
   const [mode, setMode] = useState<"unisci" | "sostituisci">("unisci");
+  const [withPhotos, setWithPhotos] = useState(true);
 
   const doExport = async () => {
     setBusy("export");
     try {
-      const data = await buildBackup();
+      const data = await buildBackup({ photos: withPhotos });
       const stampName = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-      await writeFile(`backup-officina-${stampName}.json`, JSON.stringify(data));
+      await writeFile(`backup-officina-${withPhotos ? "completo" : "leggero"}-${stampName}.json`, JSON.stringify(data));
       const n = Object.keys(data.photo_files ?? {}).length;
-      toast.show(`File di backup pronto${n ? ` (con ${n} foto)` : ""}`);
+      const d = Object.keys(data.doc_files ?? {}).length;
+      toast.show(withPhotos ? `Backup completo pronto${n || d ? ` (${n} foto, ${d} PDF)` : ""}` : "Backup leggero pronto (senza foto)");
     } catch (e) {
       toast.show(e instanceof Error ? e.message : "Esportazione non riuscita", "error");
     } finally {
@@ -117,9 +119,13 @@ export function DataTransfer() {
           <Text style={styles.title}>File di backup (manuale)</Text>
         </View>
         <Text style={styles.sub}>
-          Un solo file con clienti, lavori, magazzino e furgone, fatture, spese, fornitori, gasolio, trattori e foto. Mandalo con Quick Share, WhatsApp, Drive o email e importalo sull&apos;altro dispositivo. Si possono unire anche più file insieme: vince sempre la modifica più recente, senza doppioni.
+          Un solo file con clienti, lavori, magazzino Officina e furgoni (movimenti ed equivalenze compresi), flotta, fatture Aruba, Entrate/Uscite, fornitori, gasolio, olio e filtri, trattori, tarature storiche, teoria, Guasti & Soluzioni e cronologia di Diesel AI. Mandalo con Quick Share, WhatsApp, Drive o email e importalo sull&apos;altro dispositivo. Si possono unire anche più file insieme: vince sempre la modifica più recente, senza doppioni.
         </Text>
-        <Button label="Esporta tutti i dati" icon="export-variant" onPress={doExport} loading={busy === "export"} testID="transfer-export" />
+        <View style={styles.row}>
+          <Chip label="Completo (con foto e PDF)" selected={withPhotos} onPress={() => setWithPhotos(true)} testID="transfer-with-photos" />
+          <Chip label="Leggero (senza foto)" selected={!withPhotos} onPress={() => setWithPhotos(false)} testID="transfer-no-photos" />
+        </View>
+        <Button label={withPhotos ? "Esporta tutti i dati" : "Esporta dati (leggero)"} icon="export-variant" onPress={doExport} loading={busy === "export"} testID="transfer-export" />
         <Button label="Importa / unisci file JSON" icon="file-import-outline" variant="secondary" onPress={pick} loading={busy === "pick"} testID="transfer-pick" />
         {last && preview ? (
           <View style={{ gap: spacing.sm }} testID="transfer-confirm">

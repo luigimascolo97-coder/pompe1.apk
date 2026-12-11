@@ -10,6 +10,7 @@ export interface AiMessage {
   content: string;
   has_image: boolean;
   image?: string;
+  images?: string[];
   tools: { tool: string; text: string }[];
   actions?: AiAction[];
   choices?: string[];
@@ -25,9 +26,11 @@ export type AiEvent =
   | { type: "actions"; actions: AiAction[] }
   | { type: "done"; user: AiMessage; message: AiMessage; title?: string };
 
-export async function streamAiChat(threadId: string, text: string, image: LocalFile | null, onEvent: (e: AiEvent) => void, signal?: AbortSignal): Promise<void> {
-  onEvent({ type: "status", text: image ? (image.mimeType?.startsWith("image/") === false ? "Gemini legge il documento…" : "Gemini guarda la foto…") : "Gemini sta pensando…" });
-  const r = await chatLocal(threadId, text, image ? { uri: image.uri, mimeType: image.mimeType } : null, signal);
+export async function streamAiChat(threadId: string, text: string, input: LocalFile | LocalFile[] | null, onEvent: (e: AiEvent) => void, signal?: AbortSignal): Promise<void> {
+  const files = Array.isArray(input) ? input : input ? [input] : [];
+  const image = files[0];
+  onEvent({ type: "status", text: files.length > 1 ? `Gemini analizza ${files.length} foto in ordine…` : image ? (image.mimeType?.startsWith("image/") === false ? "Gemini legge il documento…" : "Gemini guarda la foto…") : "Gemini sta pensando…" });
+  const r = await chatLocal(threadId, text, files.map((f) => ({ uri: f.uri, mimeType: f.mimeType })), signal);
   onEvent({ type: "delta", text: r.message.content });
   onEvent({ type: "done", user: r.user, message: r.message, title: r.title });
 }

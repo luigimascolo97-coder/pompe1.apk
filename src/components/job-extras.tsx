@@ -7,9 +7,9 @@ import { Modal, Platform, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { api } from "@/src/lib/api";
-import { openAuthedFile } from "@/src/lib/files";
+import { openCalibration } from "@/src/lib/files";
 import { eur, parseImporto } from "@/src/lib/format";
-import type { Invoice, Job, Part, Vehicle } from "@/src/lib/types";
+import type { Job, Part, Vehicle } from "@/src/lib/types";
 import { Button, Card, IconButton, Input, MaterialCommunityIcons, SelectSheet } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
@@ -215,6 +215,7 @@ export function JobPartsSection({ job }: { job: Job }) {
 
 interface CalibrationLite {
   id: string;
+  local_ref?: string;
   pump_code: string;
   title: string;
   brand: string;
@@ -255,7 +256,7 @@ export function JobCalibrationSection({ code }: { code: string }) {
                 {[c.brand, c.file_name].filter(Boolean).join(" · ")}
               </Text>
             </View>
-            <Button label="Apri" icon="open-in-new" size="sm" onPress={() => openAuthedFile(`/api/calibrations/${c.id}/file`)} testID={`job-calibration-open-${c.id}`} />
+            <Button label="Apri" icon="open-in-new" size="sm" onPress={() => void openCalibration(c).catch(() => {})} testID={`job-calibration-open-${c.id}`} />
           </Card>
         ))
       )}
@@ -263,27 +264,12 @@ export function JobCalibrationSection({ code }: { code: string }) {
   );
 }
 
-export function JobInvoiceSection({ job, beforeCreate }: { job: Job; beforeCreate?: () => Promise<void> }) {
+// Le fatture si emettono solo su Aruba: qui resta il totale e, se già collegata, la fattura importata
+export function JobInvoiceSection({ job }: { job: Job }) {
   const styles = useStyles();
   const { colors } = useTheme();
   const router = useRouter();
-  const toast = useToast();
-  const queryClient = useQueryClient();
   const total = jobTotal(job);
-  const finished = job.status === "completato" || job.status === "consegnato";
-
-  const create = useMutation({
-    mutationFn: async () => {
-      if (beforeCreate) await beforeCreate();
-      return api.post<Invoice>(`/api/jobs/${job.id}/invoice`, {});
-    },
-    onSuccess: (inv) => {
-      queryClient.invalidateQueries();
-      toast.show(`Fattura ${inv.number} creata`);
-      router.push(`/fattura/${inv.id}`);
-    },
-    onError: (e) => toast.show(e instanceof Error ? e.message : "Errore", "error"),
-  });
 
   return (
     <Card testID="job-invoice-section" style={styles.invoiceCard}>
@@ -302,10 +288,10 @@ export function JobInvoiceSection({ job, beforeCreate }: { job: Job; beforeCreat
       {total > 0 ? <VatBreakdown net={total} testID="job-total-iva" /> : null}
       {job.invoice_id ? (
         <Button label="Apri fattura" icon="file-document-outline" variant="secondary" onPress={() => router.push(`/fattura/${job.invoice_id}`)} testID="job-open-invoice-button" />
-      ) : finished ? (
-        <Button label="Crea fattura" icon="file-document-outline" onPress={() => create.mutate()} loading={create.isPending} testID="job-create-invoice-button" />
       ) : (
-        <Text style={styles.sub}>Segna il lavoro come completato per creare la fattura.</Text>
+        <Text style={styles.sub} testID="job-invoice-aruba-hint">
+          {job.to_invoice ? "Da fatturare: emetti la fattura su Aruba, poi importala in Entrate/Uscite." : "Le fatture si emettono su Aruba e si importano in Entrate/Uscite."}
+        </Text>
       )}
     </Card>
   );

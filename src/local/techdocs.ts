@@ -32,15 +32,72 @@ export async function listTech(): Promise<TechDoc[]> {
   return ((await storage.getItem(TECH_KEY, null as never)) as TechDoc[] | null) ?? [];
 }
 
+async function blobToDataUri(uri: string): Promise<string> {
+  if (uri.startsWith("data:")) return uri;
+  const blob = await (await fetch(uri)).blob();
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error("File non leggibile"));
+    r.readAsDataURL(blob);
+  });
+}
+
 // file allegato copiato nella cartella permanente (immagini nel pacchetto foto, PDF come documento)
 export async function keepTechFile(uri: string, name: string, mime: string, tag: string): Promise<TechFile> {
   if (mime.startsWith("image/")) return { ref: await keepPhoto(uri, `tech-${tag}`), name, mime };
-  if (Platform.OS === "web" || !FS.documentDirectory) return { ref: uri, name, mime };
+  if (Platform.OS === "web" || !FS.documentDirectory) return { ref: await blobToDataUri(uri), name, mime }; // web: incorporato, resta dopo il ricaricamento
   const dir = `${FS.documentDirectory}techdocs/`;
   await FS.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
   const dest = `${dir}${tag}-${rand()}-${name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-60)}`;
   await FS.copyAsync({ from: uri, to: dest });
   return { ref: dest, name, mime };
+}
+
+// --- PDF/documenti nel backup (anche Wi-Fi): base64 per nome file; le immagini viaggiano con le foto ---
+const MAX_DOC_BYTES = 25 * 1024 * 1024;
+const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "_").slice(-80);
+// chiave del file nel backup: nome del file salvato; per i PDF incorporati (web) id scheda + nome
+const fileKey = (d: TechDoc, f: TechFile) => safeName(f.ref.startsWith("data:") ? `${d.id}-${f.name}` : f.ref.split("/").pop()?.split("?")[0] ?? "");
+const isDoc = (f: TechFile) => !f.mime?.startsWith("image/") && typeof f.ref === "string";
+
+export async function exportTechFiles(docs: TechDoc[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const f of docs.flatMap((d) => (d.files ?? []).filter(isDoc).map((x) => ({ ...x, key: fileKey(d, x) })))) {
+    const name = f.key;
+    if (!name || out[name]) continue;
+    try {
+      if (f.ref.startsWith("data:")) {
+        out[name] = f.ref.slice(f.ref.indexOf(",") + 1);
+        continue;
+      }
+      if (Platform.OS === "web" || !FS.documentDirectory) continue;
+      const info = await FS.getInfoAsync(f.ref);
+      if (!info.exists || (info.size ?? 0) > MAX_DOC_BYTES) continue;
+      out[name] = await FS.readAsStringAsync(f.ref, { encoding: FS.EncodingType.Base64 });
+    } catch {
+      // file non più presente: lo salto
+    }
+  }
+  return out;
+}
+
+// scrive i documenti del backup e ricollega i riferimenti delle schede
+export async function importTechFiles(files: Record<string, string>, docs: TechDoc[]): Promise<TechDoc[]> {
+  const names = Object.keys(files).filter((n) => /^[\w.-]+$/.test(n));
+  if (!names.length) return docs;
+  const map = new Map<string, string>();
+  if (Platform.OS === "web" || !FS.documentDirectory) {
+    for (const n of names) map.set(n, `data:application/pdf;base64,${files[n]}`);
+  } else {
+    const dir = `${FS.documentDirectory}techdocs/`;
+    await FS.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+    for (const n of names) {
+      await FS.writeAsStringAsync(`${dir}${n}`, files[n], { encoding: FS.EncodingType.Base64 });
+      map.set(n, `${dir}${n}`);
+    }
+  }
+  return docs.map((d) => ({ ...d, files: (d.files ?? []).map((f) => (isDoc(f) && map.has(fileKey(d, f)) ? { ...f, ref: map.get(fileKey(d, f))! } : f)) }));
 }
 
 export async function saveTech(doc: Partial<TechDoc> & { kind: TechDoc["kind"] }): Promise<TechDoc> {

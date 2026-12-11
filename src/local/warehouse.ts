@@ -152,6 +152,41 @@ function matches(p: LPart, search: string): boolean {
   return c.length >= 3 && [p.code, ...(p.alt_codes ?? []).map((a) => a.code)].some((x) => norm(x).includes(c));
 }
 
+// copia inventario tra furgoni: anagrafica e soglie (e, se scelto, le quantità) senza doppioni; con anteprima
+export async function copyInventoryLocal(fromVan: string, toVan: string, withQty: boolean, apply: boolean, user: User) {
+  const d = await db();
+  let created = 0;
+  let updated = 0;
+  let pcs = 0;
+  for (const p of d.parts.filter((x) => !x.deleted_at && x.vehicle_id === fromVan)) {
+    const twin = findTwin(d.parts, p, toVan);
+    const q = withQty ? Math.max(0, p.quantity) : 0;
+    if (twin) {
+      if (!apply) {
+        updated++;
+        continue;
+      }
+      if (!twin.min_stock && p.min_stock) twin.min_stock = p.min_stock;
+      if (withQty && q > twin.quantity) {
+        const diff = r2(q - twin.quantity);
+        twin.quantity = q;
+        pcs += diff;
+        await logMove(twin, "copia_inventario", diff, user, { note: `Copia inventario da ${await whName(fromVan)}` });
+      }
+      updated++;
+    } else {
+      created++;
+      pcs += q;
+      if (!apply) continue;
+      const c: LPart = { ...p, id: newId(), quantity: q, vehicle_id: toVan, location: "", created_at: nowIso() };
+      d.parts.push(c);
+      await logMove(c, "copia_inventario", q, user, { note: `Copia inventario da ${await whName(fromVan)}` });
+    }
+  }
+  if (apply) await save();
+  return { created, updated, pcs };
+}
+
 async function moveStock(src: LPart, dest: string | null, qty: number, user: User, note = ""): Promise<string> {
   if ((src.vehicle_id || null) === dest) throw new LocalError("Il ricambio è già in questo magazzino");
   qty = r2(qty);

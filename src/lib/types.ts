@@ -143,6 +143,7 @@ export interface Vehicle {
   insurance_expiry: string | null;
   bollo_expiry: string | null;
   revisione_expiry: string | null;
+  vehicle_type?: "furgone" | "personale"; // furgone aziendale (con inventario) o auto personale / altro mezzo
   km?: number;
   last_service_km?: number;
   service_interval_km?: number;

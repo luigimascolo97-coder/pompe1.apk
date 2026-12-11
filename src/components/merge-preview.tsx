@@ -9,7 +9,7 @@ export function MergePreviewBox({ preview }: { preview: MergePreview }) {
   return (
     <View style={styles.box} testID="merge-preview">
       <Text style={styles.head}>
-        {preview.added} da aggiungere · {preview.updated} da aggiornare{preview.photos ? ` · ${preview.photos} foto` : ""}
+        {preview.added} da aggiungere · {preview.updated} da aggiornare{preview.photos ? ` · ${preview.photos} foto` : ""}{preview.docs ? ` · ${preview.docs} PDF/documenti` : ""}
       </Text>
       {preview.rows.map((r) => (
         <View key={r.key} style={styles.row}>

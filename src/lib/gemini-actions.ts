@@ -72,7 +72,7 @@ Hai accesso in lettura ai dati dell'officina salvati sul telefono (JSON qui sott
 rifornimenti e costi dei mezzi (andamento, consumi €/km e €/litro, voci anomale). Puoi proporre aggiornamenti multipli in un'unica risposta.
 Sei il regista dell'app: puoi proporre operazioni su Lavori, Magazzino Officina, Furgone, Clienti, Gasolio/Flotta, Entrate e Uscite.
 FOTO CON MESSAGGI GENERICI ("guarda questa foto", "vedi questo" o nessun testo): riconosci il tipo di documento/scatto d'officina
-(bolletta/utenza, commercialista, fattura/DDT ricambi o ferramenta, fattura emessa, scontrino rifornimento, intervento su mezzo/trattore come Fiat 70-66) e proponi la destinazione giusta.
+(bolletta/utenza, commercialista, fattura/DDT ricambi o ferramenta, fattura emessa (va importata da Aruba, non registrata da te), scontrino rifornimento, intervento su mezzo/trattore come Fiat 70-66) e proponi la destinazione giusta.
 REGOLE FERREE: Recharge (energia elettrica), Convergenza SpA (telefono e internet), Dott. Carmine Aquino (commercialista) e ogni bolletta/utenza/consulenza
 NON diventano MAI articoli di magazzino (niente materia energia, oneri, accise, quota fissa, onorari): usa "nuova_spesa" con categoria, numero, data, scadenza, totale e IVA.
 Ricambisti e ferramenta con materiale tecnico: righe in "articoli" (carico Magazzino Officina) e il sistema registra anche l'uscita "Ricambi & Ferramenta".
@@ -102,14 +102,14 @@ Tipi di azione e dati (usa gli id presenti nei dati quando modifichi):
 - "rifornimento": {"vehicle_id","importo","litri"?,"prezzo_litro"?,"km"?,"data"?}
 - "modifica_lavoro" accetta anche "priorita" (urgente|normale|bassa), "difetto", "codici_centralina" (lista), "soluzione"
 - "nuova_spesa": {"fornitore","categoria" (${CATEGORIES.join(" | ")}),"numero"?,"data"?,"scadenza"?,"totale","iva"?,"pagata"?}
-- "fattura_emessa": {"cliente","numero"?,"data"?,"scadenza"?,"totale","iva"?}
 - "segna_pagata": {"expense_id"}   - "incassa_fattura": {"invoice_id"}
 - "trasferisci_furgone": {"part_id","vehicle_id","quantita"} (dal Magazzino Officina al furgone; crea la voce sul furgone se manca)
 - "rettifica_giacenza": {"part_id","quantita"} (nuova giacenza reale)
 - "nuovo_mezzo": {"nome","targa"?,"pompa"?} (archivio mezzi/trattori dei clienti)
-- "nuovo_veicolo": {"nome","targa"?,"marca"?,"modello"?,"km"?,"note"?} (flotta / furgoni dell'officina)
-- "modifica_veicolo": {"vehicle_id","nome"?,"targa"?,"marca"?,"modello"?,"km"?,"note"?}
+- "nuovo_veicolo": {"nome","tipo" (furgone|personale),"targa"?,"marca"?,"modello"?,"km"?,"note"?,"scadenza_bollo"?,"scadenza_revisione"?,"scadenza_assicurazione"?} (flotta: furgone aziendale con inventario, oppure auto personale/altro mezzo senza inventario)
+- "modifica_veicolo": {"vehicle_id","nome"?,"tipo"?,"targa"?,"marca"?,"modello"?,"km"?,"note"?,"scadenza_bollo"?,"scadenza_revisione"?,"scadenza_assicurazione"?}
 - "modifica_lavoro" accetta anche "da_fatturare" (true|false: solo promemoria, nessuna fattura emessa)
+NON proporre mai di creare o emettere fatture: si emettono solo su Aruba e si importano da Entrate/Uscite (puoi suggerire di segnare il lavoro "Da fatturare").
 - "nuova_scheda_tecnica": {"tipo":"storica|teoria","categoria" (${TECH_CATEGORIES.join(" | ")}),"titolo","codice_pompa"?,"marca"?,"anno"?,"valori"?,"testo"?,"allega_foto":true} (l'immagine inviata viene allegata)
 Ometti il blocco se non ci sono articoli né azioni. Non inventare id, prezzi o codici.`;
 
@@ -146,18 +146,29 @@ export async function prepareActions(payload: Rec | null): Promise<{ note: strin
     return { note: `\n\n_${docCat}: registrata come uscita da pagare, nessun articolo in magazzino._`, actions: [...(exp ? [exp] : []), ...extra], choices };
   }
   const rows: Rec[] = [];
-  for (const a of ((payload.articoli as Rec[]) ?? []).slice(0, 80)) {
+  // più foto/documenti nello stesso invio: stesso codice (senza spazi, punti, trattini) = una sola riga, quantità sommate
+  const ncode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const merged = new Map<string, Rec>();
+  for (const a of ((payload.articoli as Rec[]) ?? []).slice(0, 150)) {
+    const k = ncode(s(a.codice)) || `n:${s(a.nome).toLowerCase()}`;
+    const prev = merged.get(k);
+    if (prev) prev.quantita = num(prev.quantita) + num(a.quantita);
+    else merged.set(k, { ...a });
+  }
+  for (const a of [...merged.values()].slice(0, 100)) {
     const name = s(a.nome);
     const code = s(a.codice);
     if (!name && !code) continue;
     const qty = num(a.quantita);
     const price = r2(num(a.prezzo_unitario));
-    const twin = await officinaMatch(name || code, code);
-    rows.push({ name: name || code, code, quantity: qty, net_price: twin ? 0 : price, part_id: twin?.id, _price: price });
+    // il codice articolo/costruttore è la chiave: se esiste, niente doppione e la descrizione salvata resta quella
+    const twin = await officinaMatch(code ? "" : name, code);
+    rows.push({ name: twin ? twin.name : name || code, code: twin ? twin.code || code : code, quantity: qty, net_price: twin ? 0 : price, part_id: twin?.id, _price: price });
     if (!twin) {
-      lines.push(`- **${name || code}**${code ? ` (${code})` : ""}: nuovo articolo · ${eur(price)}`);
+      lines.push(`- **${name || code}**${code ? ` (${code})` : ""}: nuovo articolo · ${qty} pz · ${eur(price)}`);
       continue;
     }
+    lines.push(`- **${twin.name}**${twin.code ? ` (${twin.code})` : ""}: già in magazzino · giacenza ${twin.quantity} → ${r2(twin.quantity + qty)} pz${name && name.toLowerCase() !== twin.name.toLowerCase() ? ` · descrizione del documento "${name}" ignorata (resta la tua)` : ""}`);
     const cur = r2(twin.purchase_price || 0);
     const diff = r2(price - cur);
     if (price > 0 && Math.abs(diff) >= 0.01) {
@@ -225,8 +236,6 @@ async function describe(type: string, d: Rec): Promise<AiAction | null> {
       d.categoria = cat;
       return num(d.totale) > 0 ? mk(`Uscita ${d.pagata ? "pagata" : "da pagare"}: ${s(d.fornitore) || "Fornitore"}${s(d.numero) ? ` n. ${s(d.numero)}` : ""} · ${eur(d.totale)}${d.iva ? ` (IVA ${eur(d.iva)})` : ""} · ${cat}${s(d.scadenza) ? ` · scade ${s(d.scadenza)}` : ""}`) : null;
     }
-    case "fattura_emessa":
-      return num(d.totale) > 0 ? mk(`Entrata da incassare: fattura${s(d.numero) ? ` ${s(d.numero)}` : ""} a ${s(d.cliente) || "cliente"} · ${eur(d.totale)}`) : null;
     case "segna_pagata": {
       const list = (await safe(api.get<{ items: Rec[] }>("/api/expenses"), { items: [] as Rec[] })).items ?? [];
       const e = list.find((x) => x.id === d.expense_id);
@@ -250,7 +259,7 @@ async function describe(type: string, d: Rec): Promise<AiAction | null> {
       return p && d.quantita != null ? mk(`Rettifica giacenza ${s(p.name)}: ${num(p.quantity)} → ${num(d.quantita)} pz`) : null;
     }
     case "nuovo_veicolo":
-      return s(d.nome) ? mk(`Nuovo veicolo in flotta: ${s(d.nome)}${s(d.targa) ? ` (${s(d.targa)})` : ""}${s(d.modello) ? ` · ${s(d.marca)} ${s(d.modello)}` : ""}`) : null;
+      return s(d.nome) ? mk(`Nuovo ${s(d.tipo) === "personale" ? "veicolo personale" : "furgone aziendale"} in flotta: ${s(d.nome)}${s(d.targa) ? ` (${s(d.targa)})` : ""}${s(d.modello) ? ` · ${s(d.marca)} ${s(d.modello)}` : ""}`) : null;
     case "modifica_veicolo": {
       const v = ((await safe(api.get<Rec[]>("/api/vehicles"), [])) ?? []).find((x) => x.id === d.vehicle_id);
       if (!v) return null;
@@ -327,9 +336,6 @@ export async function runActions(actions: AiAction[]): Promise<{ id: string; ok:
           supplier: s(d.fornitore).slice(0, 80), doc_number: s(d.numero), doc_date: s(d.data), paid: !!d.pagata, recurrence: "none", notes: "Da Diesel AI",
         });
         message = "Uscita registrata";
-      } else if (a.type === "fattura_emessa") {
-        await api.post("/api/invoices", { customer_name: s(d.cliente), number: s(d.numero) || undefined, issue_date: s(d.data) || undefined, due_date: s(d.scadenza) || undefined, amount: num(d.totale), vat: num(d.iva), notes: "Da Diesel AI" });
-        message = "Entrata registrata";
       } else if (a.type === "segna_pagata") {
         await api.post(`/api/expenses/${s(d.expense_id)}/pay`, {});
         message = "Segnata pagata";
@@ -351,6 +357,11 @@ export async function runActions(actions: AiAction[]): Promise<{ id: string; ok:
         if (d.modello != null) b.model = s(d.modello);
         if (d.km != null) b.km = num(d.km);
         if (d.note != null) b.notes = s(d.note);
+        if (d.tipo != null) b.vehicle_type = s(d.tipo) === "personale" ? "personale" : "furgone";
+        else if (a.type === "nuovo_veicolo") b.vehicle_type = "furgone";
+        if (d.scadenza_bollo != null) b.bollo_expiry = s(d.scadenza_bollo);
+        if (d.scadenza_revisione != null) b.revisione_expiry = s(d.scadenza_revisione);
+        if (d.scadenza_assicurazione != null) b.insurance_expiry = s(d.scadenza_assicurazione);
         if (a.type === "nuovo_veicolo") await api.post("/api/vehicles", b);
         else await api.patch(`/api/vehicles/${s(d.vehicle_id)}`, b);
         message = a.type === "nuovo_veicolo" ? "Veicolo aggiunto" : "Veicolo aggiornato";

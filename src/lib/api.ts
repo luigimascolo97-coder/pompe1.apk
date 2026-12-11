@@ -6,6 +6,7 @@ import { localEnabled } from "@/src/local/store";
 import * as O from "@/src/local/outbox";
 import { findFaultsLocal, syncFaultMemory } from "@/src/local/faults";
 import { deleteVehicleLocal, getVehicleLocal, saveVehicleLocal, withLocalVehicles } from "@/src/local/fleet";
+import { calsWithServer, handleOffline, isOfflineRoute, OfflineError, wasteWithServer } from "@/src/local/offline-calc";
 
 const API = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -94,13 +95,33 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
     }
     return (await findFaultsLocal(q.get("plate") ?? "", q.get("search") ?? "", q.get("exclude") ?? "")) as T;
   }
+  // olio e filtri, economia, piano spese, tarature: dal server se risponde, altrimenti calcolati e salvati sul telefono (nessun avviso)
+  if (isOfflineRoute(path)) {
+    const isCalWrite = path.startsWith("/api/calibrations") && method !== "GET" && method !== "DELETE";
+    if (API && !isCalWrite && !/\/(wl|cal)_/.test(path)) {
+      try {
+        const v = await requestNow<unknown>(path, init, method);
+        if (path.startsWith("/api/waste") && v && typeof v === "object") return (await wasteWithServer(v as Record<string, unknown>)) as T;
+        if (method === "GET" && /^\/api\/calibrations(\?|$)/.test(path) && Array.isArray(v)) return (await calsWithServer(v as Record<string, unknown>[])) as T;
+        return v as T;
+      } catch (e) {
+        if (!(unreachable(e) || (e instanceof ApiError && e.status === 404))) throw e;
+      }
+    }
+    try {
+      return (await handleOffline(method, path, bodyObj(), currentUser)) as T;
+    } catch (e) {
+      if (e instanceof OfflineError) throw new ApiError(e.message, 400);
+      throw e;
+    }
+  }
   // flotta: aggiunta e modifica veicoli sempre possibili (senza server restano sul telefono)
   const vm = path.match(/^\/api\/vehicles(?:\/([^/?]+))?$/);
   if (vm && vm[1] !== "costs" && (method === "POST" && !vm[1] || method === "PATCH" && vm[1])) {
     if (API && !vm[1]?.startsWith("veh_")) {
       try {
         const r = await requestNow<Record<string, unknown>>(path, init, method);
-        if (r?.id) await saveVehicleLocal(String(r.id), r, true);
+        if (r?.id) await saveVehicleLocal(String(r.id), { ...r, ...(bodyObj()?.vehicle_type ? { vehicle_type: bodyObj()!.vehicle_type } : {}) }, true);
         return r as T;
       } catch (e) {
         if (!(unreachable(e) || (e instanceof ApiError && e.status === 404))) throw e;
@@ -121,6 +142,17 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
   if (vm?.[1] && vm[1] !== "costs" && method === "GET" && (!API || vm[1].startsWith("veh_"))) {
     const v = await getVehicleLocal(vm[1]);
     if (v) return v as T;
+  }
+  if (vm?.[1] && vm[1] !== "costs" && method === "GET" && API) {
+    try {
+      const r = await requestNow<Record<string, unknown>>(path, init, method);
+      const loc = await getVehicleLocal(vm[1]);
+      return (loc?.vehicle_type && r ? { ...r, vehicle_type: loc.vehicle_type } : r) as T;
+    } catch (e) {
+      const loc = unreachable(e) ? await getVehicleLocal(vm[1]) : null;
+      if (loc) return loc as T;
+      throw e;
+    }
   }
   // nessun server configurato: lavori, clienti, fatture e spese vivono solo sul telefono (salvataggio definitivo, niente coda)
   if (queueable && !API && !path.startsWith("/api/cash/")) {

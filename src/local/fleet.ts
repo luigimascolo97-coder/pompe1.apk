@@ -6,7 +6,7 @@ import { db, save } from "@/src/local/store";
 const KEY = "fleet_vehicles_v1";
 type Rec = Record<string, unknown>;
 const rand = () => Math.random().toString(36).slice(2, 10);
-const FIELDS = ["name", "plate", "brand", "model", "insurance_expiry", "bollo_expiry", "revisione_expiry", "notes", "km", "last_service_km", "service_interval_km", "kind", "setup"];
+const FIELDS = ["name", "plate", "brand", "model", "insurance_expiry", "bollo_expiry", "revisione_expiry", "notes", "km", "last_service_km", "service_interval_km", "kind", "setup", "vehicle_type"];
 
 async function list(): Promise<Rec[]> {
   return ((await storage.getItem(KEY, null as never)) as Rec[] | null) ?? [];
@@ -45,6 +45,11 @@ export async function withLocalVehicles<T extends Rec>(list: T[]): Promise<T[]> 
   const ids = new Set(list.map((v) => String(v.id)));
   const det = await fleetDetails();
   const d = await db();
+  // tipo veicolo (furgone aziendale / auto personale) e dati salvati sul telefono anche per i veicoli del server
+  for (const v of list) {
+    const loc = det.get(String(v.id));
+    if (loc?.vehicle_type && !v.vehicle_type) (v as Rec).vehicle_type = loc.vehicle_type;
+  }
   const extra = d.vans
     .filter((v) => v.id.startsWith("veh_") && !ids.has(v.id))
     .map((v) => ({ kind: "furgone", km: 0, renewals: [], ...(det.get(v.id) ?? {}), id: v.id, name: v.name, plate: v.plate ?? "" }) as unknown as T);
@@ -55,6 +60,9 @@ export async function deleteVehicleLocal(id: string) {
   const d = await db();
   if (d.parts.some((p) => p.vehicle_id === id && !p.deleted_at && p.quantity > 0)) throw new Error("Sul furgone ci sono ancora ricambi: spostali prima in Officina");
   d.vans = d.vans.filter((v) => v.id !== id);
+  // articoli rimasti a zero sul furgone eliminato: tolti (lo storico movimenti resta)
+  const now = new Date().toISOString();
+  for (const p of d.parts) if (p.vehicle_id === id && !p.deleted_at) p.deleted_at = now;
   await save();
   await storage.setItem(KEY, (await list()).filter((v) => v.id !== id) as never);
   return null;

@@ -15,14 +15,34 @@ let partMap: Record<string, string> | null = null;
 
 const rand = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
+// anteprima web: immagine ridimensionata (lato lungo max 1600 px) e compressa in JPEG
+const MAX_SIDE = 1600;
 async function toDataUri(uri: string): Promise<string> {
   const blob = await (await fetch(uri)).blob();
-  return new Promise((resolve, reject) => {
+  const raw = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));
     r.onerror = () => reject(new Error("Foto non leggibile"));
     r.readAsDataURL(blob);
   });
+  if (!blob.type.startsWith("image/") || typeof document === "undefined") return raw;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new window.Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = raw;
+    });
+    const k = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k);
+    c.height = Math.round(img.height * k);
+    c.getContext("2d")?.drawImage(img, 0, 0, c.width, c.height);
+    const out = c.toDataURL("image/jpeg", 0.7);
+    return out.length < raw.length ? out : raw;
+  } catch {
+    return raw;
+  }
 }
 
 // Sul telefono il file sta in una cartella permanente dell'app (documenti/photos, mai cache).

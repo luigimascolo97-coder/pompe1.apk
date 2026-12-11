@@ -44,6 +44,15 @@ export async function checkArchive(markup = 0.3): Promise<Issue[]> {
   ]);
 
   // --- Anomalie dati ---
+  // scadenze bollo / revisione / assicurazione di tutti i veicoli (anche auto personali)
+  for (const v of vehicles ?? []) {
+    for (const [k, label] of [["bollo_expiry", "Bollo"], ["revisione_expiry", "Revisione"], ["insurance_expiry", "Assicurazione"]] as const) {
+      const due = String(v[k] ?? "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || due > inDays(30)) continue;
+      const late = due < today();
+      out.push({ id: `veh-${k}-${v.id}`, section: "Scadenze e Contabilità", severity: late ? "alta" : "media", title: `${late ? "Scaduta" : "In scadenza"}: ${label} ${String(v.name ?? "")}`, detail: `${v.vehicle_type === "personale" ? "Auto personale" : "Furgone aziendale"}${v.plate ? ` · ${String(v.plate)}` : ""} · ${due}`, open: `/veicolo/${v.id}` });
+    }
+  }
   for (const j of jobs ?? []) {
     const who = String(j.customer_name || "Senza cliente");
     const what = String(j.description ?? "").slice(0, 60);

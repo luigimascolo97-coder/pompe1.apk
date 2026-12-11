@@ -21,7 +21,7 @@ export function PhotoSource({ onPick, reason, pdf, prefix }: { onPick: (f: Picke
 
   const fromAsset = (a: ImagePicker.ImagePickerAsset) => onPick({ uri: a.uri, name: a.fileName || "foto.jpg", mimeType: a.mimeType || "image/jpeg" });
   const openCamera = async () => {
-    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.6 });
+    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.5 });
     if (!r.canceled && r.assets[0]) fromAsset(r.assets[0]);
   };
   const takePhoto = async () => {
@@ -38,7 +38,7 @@ export function PhotoSource({ onPick, reason, pdf, prefix }: { onPick: (f: Picke
     setGate(perm.canAskAgain ? "explain" : "blocked");
   };
   const fromLibrary = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6 });
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.5 });
     if (!r.canceled && r.assets[0]) fromAsset(r.assets[0]);
   };
   const fromPdf = async () => {

@@ -24,7 +24,7 @@ export function TransferSheet({ part, onClose }: { part: Part | null; onClose: (
   const vehiclesQ = useQuery({ queryKey: ["vehicles"], queryFn: () => api.get<Vehicle[]>("/api/vehicles"), enabled: !!part });
   const options = [
     ...(part?.vehicle_id ? [{ value: "officina", label: "Officina" }] : []),
-    ...(vehiclesQ.data ?? []).filter((v) => v.id !== part?.vehicle_id).map((v) => ({ value: v.id, label: v.plate ? `${v.name} · ${v.plate}` : v.name })),
+    ...(vehiclesQ.data ?? []).filter((v) => v.id !== part?.vehicle_id && v.vehicle_type !== "personale").map((v) => ({ value: v.id, label: v.plate ? `${v.name} · ${v.plate}` : v.name })),
   ];
 
   useEffect(() => {
@@ -65,7 +65,7 @@ export function TransferSheet({ part, onClose }: { part: Part | null; onClose: (
           <Text style={styles.sub}>
             {part?.name} · disponibili {part?.quantity ?? 0} pz
           </Text>
-          <Text style={styles.label}>Destinazione</Text>
+          <Text style={styles.label}>Destinazione{options.length > 1 ? " · scegli il furgone" : ""}</Text>
           {options.length === 0 && !vehiclesQ.isLoading ? (
             <Text style={styles.sub}>Aggiungi un mezzo in Flotta per avere un magazzino furgone.</Text>
           ) : (

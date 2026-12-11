@@ -17,10 +17,10 @@ import { makeStyles, radius, spacing, fontSizes, useTheme } from "@/src/theme";
 
 type Draft = Partial<TechDoc> & { kind: TechDoc["kind"]; files: TechFile[] };
 
-export function TechArchive({ kind }: { kind: TechDoc["kind"] }) {
+export function TechArchive({ kind, initialSearch = "" }: { kind: TechDoc["kind"]; initialSearch?: string }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [cat, setCat] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const q = useQuery({ queryKey: ["techdocs"], queryFn: listTech });

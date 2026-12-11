@@ -107,7 +107,8 @@ export interface LocalMsg {
   role: "user" | "assistant";
   content: string;
   has_image: boolean;
-  image?: string; // foto salvata nella cartella permanente
+  image?: string; // foto salvata nella cartella permanente (la prima)
+  images?: string[]; // tutte le foto dell'invio (max 5)
   tools: { tool: string; text: string }[];
   actions?: AiAction[];
   actions_status?: "pending" | "done" | "cancelled" | null;
@@ -120,7 +121,7 @@ const MEMORY = "ai_memory_v1";
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
 export const listThreads = async () => ((await storage.getItem(THREADS, null as never)) as LocalThread[] | null) ?? [];
-export const getMessages = async (id: string) => (((await storage.getItem(`ai_msgs_${id}`, null as never)) as LocalMsg[] | null) ?? []).map((m) => ({ ...m, image: photoUri(m.image) ?? undefined }));
+export const getMessages = async (id: string) => (((await storage.getItem(`ai_msgs_${id}`, null as never)) as LocalMsg[] | null) ?? []).map((m) => ({ ...m, image: photoUri(m.image) ?? undefined, images: m.images?.map((r) => photoUri(r)).filter((x): x is string => !!x) }));
 export const listMemory = async () => ((await storage.getItem(MEMORY, null as never)) as { id: string; text: string }[] | null) ?? [];
 
 export async function createThread(): Promise<LocalThread> {
@@ -136,7 +137,12 @@ export async function deleteMemory(id: string) {
   await storage.setItem(MEMORY, (await listMemory()).filter((m) => m.id !== id) as never);
 }
 
-export async function chatLocal(threadId: string, text: string, image: { uri: string; mimeType?: string } | null, signal?: AbortSignal) {
+type InFile = { uri: string; mimeType?: string };
+export const MAX_AI_PHOTOS = 5;
+
+export async function chatLocal(threadId: string, text: string, input: InFile | InFile[] | null, signal?: AbortSignal) {
+  const files = (Array.isArray(input) ? input : input ? [input] : []).slice(0, MAX_AI_PHOTOS);
+  const image = files[0] ?? null;
   const raw = ((await storage.getItem(`ai_msgs_${threadId}`, null as never)) as LocalMsg[] | null) ?? [];
   const memory = await listMemory();
   const tools: LocalMsg["tools"] = [];
@@ -147,15 +153,29 @@ export async function chatLocal(threadId: string, text: string, image: { uri: st
     tools.push({ tool: "ricorda", text: "Salvato in memoria" });
   }
   const mem = (await listMemory()).map((m) => `- ${m.text}`).join("\n");
+  // cronologia solo testuale: le foto già elaborate non vengono rimandate (chat leggera anche dopo molte foto)
   const history: Content[] = raw.slice(-20).map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.content || "(allegato)" }] }));
-  const isDoc = !!image && !(image.mimeType || "image/jpeg").startsWith("image/");
-  const parts: Part[] = [{ text: (text || (isDoc ? "Leggi questo documento" : "Guarda questa foto")) + (image ? "\n(Riconosci il tipo di documento, pezzo, mezzo o slide e la destinazione giusta; se è ambiguo chiedi con le scelte rapide.)" : "") }];
-  if (image) parts.unshift({ inline_data: { mime_type: image.mimeType || "image/jpeg", data: await fileBase64(image.uri) } });
+  const isDoc = !!image && files.every((f) => !(f.mimeType || "image/jpeg").startsWith("image/"));
+  const many = files.length > 1;
+  const hint = many
+    ? `\n(Sono ${files.length} foto/documenti in ordine: analizzali TUTTI e fai UN UNICO riepilogo con tutti i prodotti rilevati in un solo blocco "articoli", senza ripetere lo stesso codice.)`
+    : image ? "\n(Riconosci il tipo di documento, pezzo, mezzo o slide e la destinazione giusta; se è ambiguo chiedi con le scelte rapide.)" : "";
+  const parts: Part[] = [];
+  for (const [i, f] of files.entries()) {
+    if (many) parts.push({ text: `Foto ${i + 1}/${files.length}:` });
+    parts.push({ inline_data: { mime_type: f.mimeType || "image/jpeg", data: await fileBase64(f.uri) } });
+  }
+  parts.push({ text: (text || (isDoc ? "Leggi questo documento" : many ? "Guarda queste foto" : "Guarda questa foto")) + hint });
   const data = await buildDataContext();
   const system = `${SYSTEM}${mem ? `\nCose da ricordare sull'officina:\n${mem}` : ""}\n${ACTIONS_PROMPT}\nDATI DEL TELEFONO:\n${data}`;
   const full = await geminiGenerate([...history, { role: "user", parts }], system, signal);
   const split = splitActions(full);
-  const saved = image && !isDoc ? await keepPhoto(image.uri, "diesel-ai").catch(() => undefined) : undefined;
+  const savedAll: string[] = [];
+  for (const f of files) if ((f.mimeType || "image/jpeg").startsWith("image/")) {
+    const r = await keepPhoto(f.uri, "diesel-ai").catch(() => undefined);
+    if (r) savedAll.push(r);
+  }
+  const saved = savedAll[0];
   const prep = await prepareActions(split.payload);
   // schede tecniche: allego la foto inviata ora (o l'ultima della conversazione, se l'utente sta rispondendo a una domanda)
   const lastImg = saved ?? [...raw].reverse().find((m) => m.role === "user" && m.image)?.image;
@@ -164,14 +184,14 @@ export async function chatLocal(threadId: string, text: string, image: { uri: st
   if (prep.actions.length) tools.push({ tool: "modifica_dati", text: `${prep.actions.length} operazioni da confermare` });
 
   const now = new Date().toISOString();
-  const user: LocalMsg = { id: rid(), role: "user", content: text || (isDoc ? "Leggi questo documento" : "Guarda questa foto"), has_image: !!image && !isDoc, image: isDoc ? undefined : saved, tools: [], created_at: now };
+  const user: LocalMsg = { id: rid(), role: "user", content: text || (isDoc ? "Leggi questo documento" : many ? `Guarda queste ${files.length} foto` : "Guarda questa foto"), has_image: savedAll.length > 0, image: saved, ...(savedAll.length > 1 ? { images: savedAll } : {}), tools: [], created_at: now };
   const message: LocalMsg = { id: rid(), role: "assistant", content: reply, has_image: false, tools, created_at: now, ...(prep.actions.length ? { actions: prep.actions, actions_status: "pending" as const } : {}), ...(prep.choices.length ? { choices: prep.choices } : {}) };
   await storage.setItem(`ai_msgs_${threadId}`, [...raw, user, message].slice(-200) as never);
   const threads = await listThreads();
   const cur = threads.find((t) => t.id === threadId);
   const title = cur && cur.title !== "Nuova conversazione" ? cur.title : (text || "Foto").slice(0, 60);
   await storage.setItem(THREADS, [{ id: threadId, title, last: reply.slice(0, 120), updated_at: now }, ...threads.filter((t) => t.id !== threadId)] as never);
-  return { user: { ...user, image: photoUri(saved) ?? undefined }, message, title };
+  return { user: { ...user, image: photoUri(saved) ?? undefined, images: savedAll.length > 1 ? savedAll.map((r) => photoUri(r) ?? r) : undefined }, message, title };
 }
 
 // conferma (solo le operazioni scelte) o annulla le proposte di un messaggio: è l'unico punto in cui Diesel AI scrive dati
