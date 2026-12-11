@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useState } from "react";
 import { ActivityIndicator, Linking, Modal, Pressable, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -11,7 +11,6 @@ import { Protected } from "@/src/lib/auth";
 import { api } from "@/src/lib/api";
 import { authHeaders, readError } from "@/src/lib/files";
 import { eur, fmtDate, parseImporto } from "@/src/lib/format";
-import type { Vehicle } from "@/src/lib/types";
 import { uploadForm } from "@/src/utils/upload";
 import { safeBack } from "@/src/navigation";
 import { PriceSuggestionDialog, type PriceSuggestion } from "@/src/components/price-suggestion";
@@ -79,8 +78,7 @@ function Scansiona() {
   const insets = useSafeAreaInsets();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const params = useLocalSearchParams<{ warehouse?: string }>();
-  const [dest, setDest] = useState(params.warehouse && params.warehouse !== "officina" ? params.warehouse : "officina");
+  // regola: i ricambi da fattura/scansione entrano SEMPRE e SOLO nel magazzino dell'officina
   const [markup, setMarkup] = useState("40");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +88,6 @@ function Scansiona() {
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [suggestions, setSuggestions] = useState<PriceSuggestion[]>([]);
 
-  const vehicles = useQuery({ queryKey: ["vehicles"], queryFn: () => api.get<Vehicle[]>("/api/vehicles") });
   const pct = () => {
     const n = parseImporto(markup);
     return isNaN(n) || n < 0 ? 0 : n;
@@ -102,7 +99,7 @@ function Scansiona() {
     try {
       const res = await uploadForm(`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/parts/scan`, {
         headers: await authHeaders(),
-        fields: { vehicle_id: dest === "officina" ? "" : dest },
+        fields: { vehicle_id: "" },
         files: { file },
       });
       if (!res.ok) throw new Error(await readError(res, "Documento non letto"));
@@ -172,7 +169,7 @@ function Scansiona() {
   const apply = useMutation({
     mutationFn: () =>
       api.post<{ updated: number; created: number; price_suggestions: PriceSuggestion[] }>("/api/parts/scan/apply", {
-        vehicle_id: dest === "officina" ? null : dest,
+        vehicle_id: null,
         supplier: supplier.trim(),
         scanned_supplier: scan?.supplier ?? "",
         doc_number: scan?.doc_number ?? "",
@@ -211,7 +208,7 @@ function Scansiona() {
     apply.mutate();
   };
 
-  const destName = dest === "officina" ? "Officina" : (vehicles.data?.find((v) => v.id === dest)?.name ?? "Furgone");
+  const destName = "Officina";
 
   return (
     <Screen testID="scan-screen">
@@ -219,13 +216,7 @@ function Scansiona() {
       <KeyboardAwareScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + (scan ? 220 : 40) }} bottomOffset={scan ? 220 : 24} keyboardShouldPersistTaps="handled">
         {!scan ? (
           <>
-            <Text style={styles.label}>Carica in</Text>
-            <View style={styles.chips}>
-              {(vehicles.data ?? []).map((v) => (
-                <Chip key={v.id} label={v.name} selected={dest === v.id} onPress={() => setDest(v.id)} testID={`scan-dest-${v.id}`} />
-              ))}
-              <Chip label="Officina" selected={dest === "officina"} onPress={() => setDest("officina")} testID="scan-dest-officina" />
-            </View>
+            <Text style={styles.label} testID="scan-dest-officina">Carica nel magazzino dell&apos;Officina</Text>
             <Input label="Ricarico sui nuovi articoli (%)" testID="scan-markup-input" value={markup} onChangeText={setMarkup} keyboardType="decimal-pad" />
             <Card style={{ gap: spacing.sm }}>
               <MaterialCommunityIcons name="file-document-outline" size={32} color={colors.brandPrimary} />

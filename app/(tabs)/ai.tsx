@@ -1,6 +1,7 @@
 // Diesel AI (Google Gemini, diretto dal telefono): conversazioni salvate sul telefono, memoria permanente, foto di codici errore e guasti.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import * as DocumentPicker from "expo-document-picker";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import * as Speech from "expo-speech";
@@ -10,12 +11,11 @@ import { ActivityIndicator, FlatList, Linking, Modal, Platform, Pressable, Text,
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api } from "@/src/lib/api";
 import { Protected } from "@/src/lib/auth";
 import { storage } from "@/src/utils/storage";
 import { usesNativeTabs } from "@/src/navigation";
 import { streamAiChat, type AiMessage } from "@/src/lib/ai-stream";
-import { createThread, deleteMemory, deleteThread, getMessages, listMemory, listThreads } from "@/src/lib/gemini";
+import { createThread, decideActions, deleteMemory, deleteThread, getMessages, listMemory, listThreads } from "@/src/lib/gemini";
 import { useDictation } from "@/src/lib/use-dictation";
 import { AiMarkdown } from "@/src/components/ai-markdown";
 import { Button, ConfirmDialog, Header, IconButton, MaterialCommunityIcons } from "@/src/components/ui";
@@ -39,6 +39,8 @@ const SUGGESTIONS = [
   { icon: "car-wrench", text: "Deciframi un codice errore della centralina: " },
   { icon: "camera-outline", text: "Ti mando la foto della targhetta: dimmi cosa è " },
   { icon: "engine-outline", text: "Diagnosi: la pompa d'iniezione ha questo sintomo: " },
+  { icon: "file-document-outline", text: "Ti mando la fattura: carica gli articoli in Officina e confronta i prezzi " },
+  { icon: "clipboard-check-outline", text: "Controlla il magazzino: scorte sotto il minimo e prezzi di vendita sotto l'acquisto" },
   { icon: "chart-line", text: "Dammi 3 consigli per far rendere di più l'officina questo mese" },
 ];
 
@@ -76,7 +78,8 @@ function AiTab() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [msgs, setMsgs] = useState<Shown[]>([]);
   const [text, setText] = useState("");
-  const [image, setImage] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [image, setImage] = useState<{ uri: string; fileName?: string | null; mimeType?: string | null } | null>(null);
+  const [skipped, setSkipped] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -200,6 +203,12 @@ function AiTab() {
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
     if (!r.canceled && r.assets[0]) setImage(r.assets[0]);
   };
+  // fattura / DDT in PDF (o foto) dal telefono
+  const pickDoc = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
+    if (!r.canceled && r.assets[0]) setImage({ uri: r.assets[0].uri, fileName: r.assets[0].name, mimeType: r.assets[0].mimeType || (r.assets[0].name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg") });
+  };
+  const isPdf = !!image && !(image.mimeType || "image/jpeg").startsWith("image/");
 
   const send = async (raw?: string) => {
     const body = (raw ?? text).trim();
@@ -218,7 +227,7 @@ function AiTab() {
       const now = new Date().toISOString();
       setMsgs((m) => [
         ...m,
-        { id: `u-${now}`, role: "user", content: body || "Guarda questa foto", has_image: !!img, tools: [], created_at: now, pending: true, localImage: img?.uri },
+        { id: `u-${now}`, role: "user", content: body || (isPdf ? `Documento: ${img?.fileName ?? "PDF"}` : "Guarda questa foto"), has_image: !!img && !isPdf, tools: [], created_at: now, pending: true, localImage: isPdf ? undefined : img?.uri },
         { id: `a-${now}`, role: "assistant", content: "", has_image: false, tools: [], created_at: now, pending: true },
       ]);
       setText("");
@@ -261,16 +270,20 @@ function AiTab() {
   };
 
   const [acting, setActing] = useState<string | null>(null);
+  // l'unico modo in cui Diesel AI modifica i dati: anteprima + tasto Conferma (le righe escluse non vengono applicate)
   const decide = async (mid: string, confirm: boolean) => {
+    if (!threadId) return;
     setActing(mid);
     try {
-      const r = await api.post<{ status: "done" | "cancelled"; results: { id: string; ok: boolean; message: string }[] }>(`/api/ai/messages/${mid}/actions`, { confirm });
-      setMsgs((m) => m.map((x) => (x.id === mid ? { ...x, actions_status: r.status, action_results: r.results } : x)));
-      if (threadId) setMsgs(await getMessages(threadId));
+      const m = msgs.find((x) => x.id === mid);
+      const chosen = (m?.actions ?? []).filter((a) => !skipped[a.id]).map((a) => a.id);
+      if (confirm && !chosen.length) return void toast.show("Nessuna operazione scelta", "error");
+      const r = await decideActions(threadId, mid, confirm, chosen);
+      setMsgs(await getMessages(threadId));
       if (confirm) queryClient.invalidateQueries();
       const okN = r.results.filter((x) => x.ok).length;
       const msg = confirm ? `Fatto: ${okN} su ${r.results.length} operazioni eseguite` : "Operazioni annullate";
-      toast.show(msg);
+      toast.show(msg, confirm && okN < r.results.length ? "error" : undefined);
       if (voiceRef.current.voiceOn) speak(confirm ? r.results.map((x) => x.message).join(". ") : msg);
     } catch (err) {
       toast.show(err instanceof Error ? err.message : "Errore", "error");
@@ -336,25 +349,36 @@ function AiTab() {
               {item.actions?.length ? (
                 <View style={[styles.actionsCard, { borderColor: item.actions_status === "pending" ? colors.brandPrimary : colors.border }]} testID="ai-actions-card">
                   <Text style={styles.actionsTitle}>
-                    {item.actions_status === "done" ? "Operazioni eseguite" : item.actions_status === "cancelled" ? "Operazioni annullate" : "Da confermare"}
+                    {item.actions_status === "done" ? "Operazioni eseguite" : item.actions_status === "cancelled" ? "Operazioni annullate" : "Da confermare · niente è stato ancora salvato"}
                   </Text>
+                  {item.actions_status === "pending" && !item.pending ? <Text style={styles.statusText}>Tocca una riga per escluderla, poi premi Conferma.</Text> : null}
                   {item.actions.map((a) => {
                     const res = item.action_results?.find((r) => r.id === a.id);
+                    const open = item.actions_status === "pending" && !item.pending;
+                    const off = !!skipped[a.id];
                     return (
-                      <View key={a.id} style={styles.actionRow}>
+                      <Pressable
+                        key={a.id}
+                        style={styles.actionRow}
+                        disabled={!open}
+                        onPress={() => setSkipped((x) => ({ ...x, [a.id]: !x[a.id] }))}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: !off }}
+                        testID={`ai-action-${a.type}`}
+                      >
                         <MaterialCommunityIcons
-                          name={res ? (res.ok ? "check-circle" : "alert-circle") : item.actions_status === "cancelled" ? "close-circle-outline" : "circle-outline"}
+                          name={res ? (res.ok ? "check-circle" : "alert-circle") : item.actions_status === "cancelled" ? "close-circle-outline" : open ? (off ? "checkbox-blank-outline" : "checkbox-marked") : "circle-outline"}
                           size={18}
                           color={res ? (res.ok ? colors.success : colors.error) : colors.muted}
                         />
-                        <Text style={[styles.suggText, { fontSize: fontSizes.sm }]}>{res && !res.ok ? `${a.summary} — ${res.message}` : a.summary}</Text>
-                      </View>
+                        <Text style={[styles.suggText, { fontSize: fontSizes.sm }, off && open ? { textDecorationLine: "line-through", color: colors.muted } : null]}>{res ? `${a.summary} — ${res.message}` : a.summary}</Text>
+                      </Pressable>
                     );
                   })}
                   {item.actions_status === "pending" && !item.pending ? (
                     <View style={{ flexDirection: "row", gap: spacing.sm }}>
                       <Button label="Annulla" variant="secondary" size="sm" onPress={() => decide(item.id, false)} disabled={!!acting} testID="ai-actions-cancel" style={{ flex: 1 }} />
-                      <Button label="Conferma" icon="check" size="sm" onPress={() => decide(item.id, true)} loading={acting === item.id} testID="ai-actions-confirm" style={{ flex: 1 }} />
+                      <Button label="Conferma e applica" icon="check" size="sm" onPress={() => decide(item.id, true)} loading={acting === item.id} testID="ai-actions-confirm" style={{ flex: 1 }} />
                     </View>
                   ) : null}
                 </View>
@@ -382,7 +406,7 @@ function AiTab() {
     <View style={[styles.screen, { backgroundColor: colors.surface }]} testID="ai-screen">
       <Header
         title="Diesel AI"
-        subtitle={currentTitle && threadId ? currentTitle.slice(0, 32) + (currentTitle.length > 32 ? "…" : "") : "Google Gemini · ricorda e guarda le foto"}
+        subtitle={currentTitle && threadId ? currentTitle.slice(0, 32) + (currentTitle.length > 32 ? "…" : "") : "Google Gemini"}
         right={
           <View style={{ flexDirection: "row" }}>
             <IconButton icon={voiceOn ? "volume-high" : "volume-off"} tone={voiceOn ? "brand" : undefined} onPress={toggleVoice} testID="ai-voice-toggle" />
@@ -481,14 +505,15 @@ function AiTab() {
           ) : null}
           {image ? (
             <View style={styles.attachRow} testID="ai-attachment">
-              <Image source={{ uri: image.uri }} style={styles.thumb} contentFit="cover" />
-              <Text style={[styles.statusText, { flex: 1 }]}>Foto allegata</Text>
+              {isPdf ? <MaterialCommunityIcons name="file-pdf-box" size={40} color={colors.brandPrimary} /> : <Image source={{ uri: image.uri }} style={styles.thumb} contentFit="cover" />}
+              <Text style={[styles.statusText, { flex: 1 }]} numberOfLines={1}>{isPdf ? image.fileName || "Documento allegato" : "Foto allegata"}</Text>
               <IconButton icon="close" onPress={() => setImage(null)} testID="ai-attachment-remove" />
             </View>
           ) : null}
           <View style={styles.inputRow}>
             <IconButton icon="camera-outline" onPress={() => !busy && pickImage(true)} testID="ai-camera-button" />
             <IconButton icon="image-outline" onPress={() => !busy && pickImage(false)} testID="ai-gallery-button" />
+            <IconButton icon="file-document-outline" onPress={() => !busy && pickDoc()} testID="ai-doc-button" />
             <TextInput
               value={text}
               onChangeText={setText}

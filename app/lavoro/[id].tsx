@@ -223,6 +223,11 @@ function LavoroScreen() {
 
       {jobQ.isLoading && !isNew ? (
         <LoadingView />
+      ) : !isNew && (jobQ.isError || !jobQ.data) ? (
+        <Card style={styles.hintCard}>
+          <Text style={styles.hintText}>Impossibile caricare il lavoro (forse è stato eliminato).</Text>
+          <Button label="Riprova" variant="secondary" onPress={() => jobQ.refetch()} testID="lavoro-retry-button" />
+        </Card>
       ) : noCustomers ? (
         <Card style={styles.hintCard}>
           <MaterialCommunityIcons name="account-multiple-outline" size={24} color={colors.brandPrimary} />
