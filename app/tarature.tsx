@@ -8,7 +8,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Protected, useAuth } from "@/src/lib/auth";
 import { api } from "@/src/lib/api";
-import { authHeaders, openAuthedFile, readError } from "@/src/lib/files";
+import { authHeaders, openCalibration, openLocalRef, readError } from "@/src/lib/files";
+import { saveCalLocal } from "@/src/local/offline-calc";
+import { keepTechFile } from "@/src/local/techdocs";
 import { shareAuthedFile } from "@/src/lib/share-file";
 import { safeBack } from "@/src/navigation";
 import { uploadForm } from "@/src/utils/upload";
@@ -26,6 +28,7 @@ interface Calibration {
   file_name: string;
   mime: string;
   size: number;
+  local_ref?: string;
 }
 
 const TYPES = ["application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
@@ -46,7 +49,8 @@ function Tarature() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<"correnti" | "storiche" | "teoria">("correnti");
+  const { tab: tabParam, q: qParam } = useLocalSearchParams<{ tab?: string; q?: string }>();
+  const [tab, setTab] = useState<"correnti" | "storiche" | "teoria">(tabParam === "storiche" || tabParam === "teoria" ? tabParam : "correnti");
   // aperta dal lavoro con ?code=: apre subito il caricamento con il codice pompa già compilato
   const { code: codeParam } = useLocalSearchParams<{ code?: string }>();
   const [uploadOpen, setUploadOpen] = useState(!!codeParam);
@@ -57,6 +61,10 @@ function Tarature() {
   const share = async (c: Calibration, mode: "share" | "save") => {
     setSharing(`${c.id}-${mode}`);
     try {
+      if (c.local_ref) {
+        await openLocalRef(c.local_ref, c.mime, `Taratura ${c.pump_code}`);
+        return;
+      }
       const r = await shareAuthedFile(`/api/calibrations/${c.id}/file`, c.file_name || `taratura-${c.pump_code}`, c.mime, mode, `Taratura ${c.pump_code}`);
       if (r === "downloaded") toast.show("File scaricato");
     } catch (e) {
@@ -91,14 +99,14 @@ function Tarature() {
         <Chip label="Storiche (slide)" selected={tab === "storiche"} onPress={() => setTab("storiche")} testID="tarature-tab-storiche" />
         <Chip label="Teoria e documenti" selected={tab === "teoria"} onPress={() => setTab("teoria")} testID="tarature-tab-teoria" />
       </ChipRow>
-      {tab !== "correnti" ? <TechArchive key={tab} kind={tab === "storiche" ? "storica" : "teoria"} /> : <>
+      {tab !== "correnti" ? <TechArchive key={tab} kind={tab === "storiche" ? "storica" : "teoria"} initialSearch={tab === tabParam ? qParam ?? "" : ""} /> : <>
       <View style={styles.searchWrap}>
         <Input testID="tarature-search-input" placeholder="Cerca codice pompa (es. 3942F210)" value={search} onChangeText={setSearch} autoCapitalize="characters" clearButtonMode="while-editing" />
       </View>
       {q.isLoading ? (
         <LoadingView />
       ) : q.isError ? (
-        <ErrorBanner message="Impossibile caricare le tarature" onRetry={() => q.refetch()} />
+        <ErrorBanner message="Tarature non pronte: tocca Riprova" onRetry={() => q.refetch()} />
       ) : (
         <FlatList
           data={filtered}
@@ -107,7 +115,7 @@ function Tarature() {
           refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor={colors.brandPrimary} />}
           renderItem={({ item }) => (
             <View style={styles.row} testID={`taratura-row-${item.pump_code}`}>
-              <Pressable style={styles.rowMain} onPress={() => openAuthedFile(`/api/calibrations/${item.id}/file`)} testID={`taratura-open-${item.id}`} accessibilityRole="button">
+              <Pressable style={styles.rowMain} onPress={() => openCalibration(item).catch((e) => toast.show(e instanceof Error ? e.message : "File non disponibile", "error"))} testID={`taratura-open-${item.id}`} accessibilityRole="button">
                 <MaterialCommunityIcons name={item.mime === "application/pdf" ? "file-pdf-box" : "file-word-box"} size={32} color={item.mime === "application/pdf" ? colors.error : colors.info} />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={styles.code}>{item.pump_code}</Text>
@@ -211,13 +219,28 @@ function UploadSheet({ visible, editing, initialCode, onClose }: { visible: bool
     setError(null);
     setBusy(true);
     try {
-      const res = await uploadForm(`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/calibrations${editing ? `/${editing.id}` : ""}`, {
-        method: editing ? "PUT" : "POST",
-        headers: await authHeaders(),
-        files: file ? { file: { uri: file.uri, name: file.name || "taratura", mimeType: file.mimeType || undefined } } : {},
-        fields: { pump_code: code.trim(), brand: brand.trim(), title: title.trim(), notes: notes.trim() },
-      });
-      if (!res.ok) throw new Error(await readError(res, editing ? "Salvataggio non riuscito" : "Caricamento non riuscito"));
+      const meta = { pump_code: code.trim(), brand: brand.trim(), title: title.trim(), notes: notes.trim() };
+      // senza server (o server spento): la tabella resta sul telefono
+      const saveHere = async () => {
+        const f = file ? await keepTechFile(file.uri, file.name || "taratura.pdf", file.mimeType || "application/pdf", `taratura-${meta.pump_code.replace(/\W/g, "")}`) : null;
+        await saveCalLocal(editing?.id ?? null, { ...meta, ...(f ? { local_ref: f.ref, file_name: f.name, mime: f.mime, size: file?.size ?? 0 } : {}) });
+      };
+      if (!process.env.EXPO_PUBLIC_BACKEND_URL || editing?.local_ref || editing?.id.startsWith("cal_")) await saveHere();
+      else {
+        let res: Response | null = null;
+        try {
+          res = await uploadForm(`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/calibrations${editing ? `/${editing.id}` : ""}`, {
+            method: editing ? "PUT" : "POST",
+            headers: await authHeaders(),
+            files: file ? { file: { uri: file.uri, name: file.name || "taratura", mimeType: file.mimeType || undefined } } : {},
+            fields: meta,
+          });
+        } catch {
+          res = null; // salvo sul telefono
+        }
+        if (!res || res.status >= 500 || res.status === 401) await saveHere();
+        else if (!res.ok) throw new Error(await readError(res, editing ? "Salvataggio non riuscito" : "Caricamento non riuscito"));
+      }
       queryClient.invalidateQueries({ queryKey: ["calibrations"] });
       toast.show(editing ? "Tabella aggiornata" : "Tabella caricata");
       close();

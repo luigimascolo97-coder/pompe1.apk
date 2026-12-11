@@ -217,7 +217,7 @@ function Rifiuti() {
       {q.isLoading ? (
         <LoadingView />
       ) : q.isError || !d ? (
-        <ErrorBanner message="Impossibile caricare il registro" onRetry={() => q.refetch()} />
+        <ErrorBanner message="Registro non pronto: tocca Riprova" onRetry={() => q.refetch()} />
       ) : (
         <FlatList
           data={d.entries}

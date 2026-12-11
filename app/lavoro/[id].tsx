@@ -29,7 +29,9 @@ import { useToast } from "@/src/components/toast";
 import { JobVanSection } from "@/src/components/job-van";
 import { JobBenchPhotos } from "@/src/components/bench-photos";
 import { FaultHistory } from "@/src/components/fault-history";
+import { TechMatches } from "@/src/components/tech-matches";
 import { JobCalibrationSection, JobInvoiceSection, JobPartsSection, VatBreakdown } from "@/src/components/job-extras";
+import { JobPaymentsSection } from "@/src/components/job-payments";
 import { makeStyles, spacing, fontSizes, radius, useTheme } from "@/src/theme";
 
 const WORK_TYPES = ["pompa", "iniettori", "iniettore_pompa", "turbo", "manutenzione", "altro"];
@@ -290,6 +292,7 @@ function LavoroScreen() {
             <Input label="Veicolo (marca/modello)" testID="lavoro-input-veicolo" value={form.vehicle} onChangeText={(v) => set("vehicle", v)} placeholder="Es. Fiat Ducato 2.3 MJT" />
             <Input label="Targa" testID="lavoro-input-targa" value={form.plate} onChangeText={(v) => set("plate", v)} autoCapitalize="characters" placeholder="AB123CD" />
             <Input label="Codice pompa (per la tabella di taratura)" testID="lavoro-input-codice-pompa" value={form.pump_code} onChangeText={(v) => set("pump_code", v)} autoCapitalize="characters" placeholder="Es. 3942F210" />
+            <TechMatches code={form.pump_code} />
             <Input label="Descrizione intervento" testID="lavoro-input-descrizione" value={form.description} onChangeText={(v) => set("description", v)} multiline placeholder="Es. Revisione pompa iniettore Bosch…" />
 
             <DateField label="Data programmata" testID="lavoro-input-data" value={form.scheduled_date} onChange={(v) => set("scheduled_date", v)} />
@@ -334,15 +337,8 @@ function LavoroScreen() {
                 <JobBenchPhotos job={jobQ.data} />
                 <JobPartsSection job={jobQ.data} />
                 <JobVanSection job={jobQ.data} />
-                <JobInvoiceSection
-                  job={jobQ.data}
-                  beforeCreate={async () => {
-                    const price = parseImporto(form.price);
-                    if (form.price.trim() && isNaN(price)) throw new Error("Prezzo non valido");
-                    // salva le modifiche non salvate (es. prezzo) prima di fatturare
-                    await api.patch<Job>(`/api/jobs/${id}`, buildPayload());
-                  }}
-                />
+                <JobPaymentsSection job={jobQ.data} />
+                <JobInvoiceSection job={jobQ.data} />
               </>
             ) : null}
 

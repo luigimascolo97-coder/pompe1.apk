@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
+import { FlatList, Platform, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Protected } from "@/src/lib/auth";
@@ -13,7 +13,12 @@ import { usesNativeTabs } from "@/src/navigation";
 import { SyncBanner } from "@/src/components/sync-banner";
 import { useToast } from "@/src/components/toast";
 import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView } from "@/src/components/ui";
+import { openDrawer } from "@/src/components/app-drawer";
+import { jobDue, PAY_STATE } from "@/src/components/job-payments";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
+
+// sul web un pulsante dentro la scheda (anch'essa pulsante) genera <button> annidati
+const INNER_ROLE = Platform.OS === "web" ? undefined : ("button" as const);
 
 const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "tutti", label: "Tutti" },
@@ -105,6 +110,7 @@ function Lavori() {
     <Protected>
       <View style={styles.screen} testID="lavori-screen">
         <Header
+          onMenu={openDrawer}
           title="Lavori"
           subtitle={`${activeCount} attivi · ${q.data?.length ?? 0} totali`}
           right={
@@ -179,7 +185,7 @@ export function JobCard({ job, onPress, onPriority, onInvoiceFlag }: { job: Job;
         <View style={{ flex: 1, gap: 2 }}>
           <View style={styles.rowLeft}>
             {onPriority ? (
-              <Pressable onPress={() => setPicking((v) => !v)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Priorità ${prio.label}, tocca per cambiare`} testID={`job-priority-${job.id}`}>
+              <Pressable onPress={() => setPicking((v) => !v)} hitSlop={10} accessibilityRole={INNER_ROLE} accessibilityLabel={`Priorità ${prio.label}, tocca per cambiare`} testID={`job-priority-${job.id}`}>
                 <Badge label={`${prio.label} ▾`} tone={prio.tone} />
               </Pressable>
             ) : job.priority === "urgente" ? <Badge label="URGENTE" tone="error" /> : job.priority === "alta" ? <Badge label="ALTA" tone="warning" /> : null}
@@ -195,8 +201,9 @@ export function JobCard({ job, onPress, onPriority, onInvoiceFlag }: { job: Job;
         <View style={styles.rightCol}>
           <Badge label={JOB_STATUS_LABELS[job.status] ?? String(job.status)} tone={STATUS_TONES[job.status] ?? "neutral"} testID={`job-status-${job.id}`} />
           {job.price > 0 ? <Text style={styles.price}>{eur(job.price)}</Text> : null}
+          {job.price > 0 ? <Badge label={PAY_STATE[jobDue(job).state as keyof typeof PAY_STATE].label} tone={PAY_STATE[jobDue(job).state as keyof typeof PAY_STATE].tone} testID={`job-pay-${job.id}`} /> : null}
           {onInvoiceFlag ? (
-            <Pressable onPress={() => onInvoiceFlag(!job.to_invoice)} hitSlop={14} style={{ minHeight: 32, justifyContent: "center" }} accessibilityRole="button" testID={`job-invoice-${job.id}`}>
+            <Pressable onPress={() => onInvoiceFlag(!job.to_invoice)} hitSlop={14} style={{ minHeight: 32, justifyContent: "center" }} accessibilityRole={INNER_ROLE} testID={`job-invoice-${job.id}`}>
               <Badge label={job.to_invoice ? "Da fatturare" : job.to_invoice === false ? "Non da fatturare" : "Fattura? ▾"} tone={job.to_invoice ? "warning" : "neutral"} />
             </Pressable>
           ) : null}

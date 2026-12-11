@@ -9,6 +9,7 @@ import { api } from "@/src/lib/api";
 import { safeBack } from "@/src/navigation";
 import { Button, Chip, ChipRow, EmptyState, ErrorBanner, Header, LoadingView, MaterialCommunityIcons, Screen } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
+import { OutWithEquivalents } from "@/src/components/out-equivalents";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
 interface StockRow {
@@ -81,9 +82,12 @@ function Scorte() {
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: insets.bottom + 120 }}
           refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor={colors.brandPrimary} />}
           ListHeaderComponent={
+            <>
+            <OutWithEquivalents />
             <Text style={styles.hint}>
               Calcolato su lavori e scarichi di officina e furgoni, al netto dei resi. {changed.length ? `${changed.length} ricambi da aggiornare.` : "Le scorte sono già allineate ai consumi."}
             </Text>
+            </>
           }
           renderItem={({ item }) => {
             const on = item.changed && !skipped.includes(item.part_id);

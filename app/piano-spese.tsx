@@ -2,7 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -11,6 +10,8 @@ import { api } from "@/src/lib/api";
 import { eur, fmtDate } from "@/src/lib/format";
 import { safeBack } from "@/src/navigation";
 import { Badge, Card, ErrorBanner, Header, IconButton, LoadingView, SectionTitle } from "@/src/components/ui";
+import { YearChips } from "@/src/components/year-chips";
+import { setYear, useYear } from "@/src/lib/year";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
 interface PlanItem {
@@ -53,7 +54,7 @@ function PianoSpese() {
   const { colors } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [year, setYear] = useState(new Date().getFullYear());
+  const year = useYear();
   const q = useQuery({ queryKey: ["expenses-plan", year], queryFn: () => api.get<Plan>(`/api/expenses/plan?year=${year}`) });
   const p = q.data;
   const max = Math.max(1, ...(p?.months ?? []).map((m) => m.pagata + m.da_pagare + m.prevista));
@@ -76,10 +77,13 @@ function PianoSpese() {
           </View>
         }
       />
+      <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
+        <YearChips testID="piano-year" />
+      </View>
       {q.isLoading ? (
         <LoadingView />
       ) : !p ? (
-        <ErrorBanner message="Impossibile caricare il piano spese" onRetry={() => q.refetch()} />
+        <ErrorBanner message="Piano spese non pronto: tocca Riprova" onRetry={() => q.refetch()} />
       ) : (
         <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + 40 }} refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={colors.brandPrimary} />}>
           <Card style={{ gap: spacing.md }} testID="piano-chart">

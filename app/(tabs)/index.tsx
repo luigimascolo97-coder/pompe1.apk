@@ -20,6 +20,10 @@ import { usesNativeTabs } from "@/src/navigation";
 import { Badge, Card, Header, IconButton, LoadingView, MaterialCommunityIcons, SectionTitle } from "@/src/components/ui";
 import { EveningReminder } from "@/src/components/evening-reminder";
 import { HomeSummary } from "@/src/components/home-summary";
+import { openDrawer } from "@/src/components/app-drawer";
+import { useYear } from "@/src/lib/year";
+import { HomeYear } from "@/src/components/home-year";
+import { HomeDeadlines } from "@/src/components/home-deadlines";
 import { countIssues } from "@/src/local/quality";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -41,8 +45,8 @@ function Dashboard() {
   const { user } = useAuth();
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
   const [brandOpen, setBrandOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [fuelOpen, setFuelOpen] = useState(false);
+  const year = useYear();
 
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api.get<DashboardStats>("/api/stats/dashboard") });
   const vehiclesQ = useQuery({ queryKey: ["vehicles"], queryFn: () => api.get<Vehicle[]>("/api/vehicles") });
@@ -75,6 +79,7 @@ function Dashboard() {
   return (
     <View style={styles.screen} testID="dashboard-screen">
       <Header
+        onMenu={openDrawer}
         title={settingsQ.data?.name?.trim() || "Officina"}
         leading={<ShopLogo uri={logoUrl} size={48} />}
         onTitlePress={user?.role === "admin" ? () => setBrandOpen(true) : undefined}
@@ -91,7 +96,6 @@ function Dashboard() {
           {/* Il furgone */}
           <SyncBanner auto />
           <EveningReminder sospesi={sospesi.length} cashDue={cashBadge} />
-          <HomeSummary oggi={stats.lavori_oggi ?? 0} sospesi={sospesi.length} scorte={stats.scorte_basse_count ?? 0} />
           <Pressable onPress={openVan} testID="home-furgone-card" style={({ pressed }) => [styles.hero, { backgroundColor: colors.brandPrimary }, pressed && { opacity: 0.85 }]}>
             <MaterialCommunityIcons name="van-utility" size={40} color={colors.onBrandPrimary} />
             <View style={{ flex: 1 }}>
@@ -123,8 +127,9 @@ function Dashboard() {
             <BigAction icon="clipboard-check-outline" label="Inventario furgone" onPress={() => (van ? router.push(`/inventario/${van.id}`) : openVan())} testID="quick-inventario" />
             <BigAction icon="file-document-outline" label="Carica fattura" onPress={() => router.push("/importa-fattura")} testID="quick-fattura" />
             <BigAction icon="check-decagram-outline" label="Controllo archivio" onPress={() => router.push("/controllo")} testID="quick-controllo" badge={issuesQ.data} />
-            <BigAction icon="swap-vertical-bold" label="Entrate e Uscite" onPress={() => router.push("/entrate-uscite")} testID="quick-entrate-uscite" />
           </View>
+
+          <HomeDeadlines />
 
           {/* Lavori in sospeso */}
           {sospesi.length ? (
@@ -220,30 +225,15 @@ function Dashboard() {
             )}
           </View>
 
-          {/* Il resto dell'app, a richiesta */}
-          <Pressable onPress={() => setMoreOpen((o) => !o)} testID="home-altre-sezioni" style={styles.moreToggle}>
-            <Text style={styles.link}>{moreOpen ? "Nascondi altre sezioni" : "Altre sezioni"}</Text>
-            <MaterialCommunityIcons name={moreOpen ? "chevron-up" : "chevron-down"} size={20} color={colors.brandPrimary} />
+          {/* Numeri dell'anno e sintesi: in fondo, dopo le azioni di tutti i giorni */}
+          <HomeSummary year={year} oggi={stats.lavori_oggi ?? 0} sospesi={sospesi.length} scorte={stats.scorte_basse_count ?? 0} />
+          <HomeYear />
+
+          {/* Tutte le altre sezioni sono nel menu laterale */}
+          <Pressable onPress={openDrawer} testID="home-altre-sezioni" style={styles.moreToggle}>
+            <MaterialCommunityIcons name="menu" size={20} color={colors.brandPrimary} />
+            <Text style={styles.link}>Tutte le sezioni nel menu</Text>
           </Pressable>
-          {moreOpen ? (
-            <View style={styles.quickRow} testID="home-altre-grid">
-              <QuickAction icon="wrench-outline" label="Lavoro officina" onPress={() => router.push("/lavoro/nuova")} testID="quick-nuovo-lavoro" />
-              <QuickAction icon="warehouse" label="Magazzino officina" onPress={() => router.push(`/magazzino?w=officina&t=${Date.now()}`)} testID="quick-officina" />
-              <QuickAction icon="chart-box-outline" label="Grafici AI" onPress={() => router.push("/grafici")} testID="quick-grafici" />
-              <QuickAction icon="chart-bar" label="Piano spese" onPress={() => router.push("/piano-spese")} testID="quick-piano-spese" />
-              <QuickAction icon="receipt" label="Fatture" onPress={() => router.push("/fatture")} testID="quick-fatture" />
-              <QuickAction icon="package-variant" label="Ricambio" onPress={() => router.push("/ricambio/nuova")} testID="quick-nuovo-ricambio" />
-              <QuickAction icon="file-table-outline" label="Tarature" onPress={() => router.push("/tarature")} testID="quick-tarature" />
-              <QuickAction icon="calendar-month-outline" label="Calendario" onPress={() => router.push("/calendario")} testID="quick-calendario" />
-              <QuickAction icon="swap-vertical-bold" label="Entrate e Uscite" onPress={() => router.push("/entrate-uscite")} testID="quick-eu-small" />
-              <QuickAction icon="cash-multiple" label="Spese" onPress={() => router.push("/spese")} testID="quick-spese" />
-              <QuickAction icon="oil" label="Olio e filtri" onPress={() => router.push("/rifiuti")} testID="quick-rifiuti" />
-              <QuickAction icon="truck-outline" label="Flotta" onPress={() => router.push("/flotta")} testID="quick-flotta" />
-              {user?.role === "admin" || user?.role === "amministrazione" ? (
-                <QuickAction icon="chart-areaspline" label="Economia" onPress={() => router.push("/economia")} testID="quick-economia" />
-              ) : null}
-            </View>
-          ) : null}
         </ScrollView>
       )}
       <VoiceFab bottom={bottomChrome + 16} />
@@ -269,17 +259,6 @@ function BigAction({ icon, label, onPress, testID, badge }: { icon: string; labe
   );
 }
 
-function QuickAction({ icon, label, onPress, testID }: { icon: string; label: string; onPress: () => void; testID: string }) {
-  const styles = useStyles();
-  const { colors } = useTheme();
-  return (
-    <Card onPress={onPress} testID={testID} style={styles.quickAction}>
-      <MaterialCommunityIcons name={icon as any} size={22} color={colors.brandPrimary} />
-      <Text style={styles.quickLabel}>{label}</Text>
-    </Card>
-  );
-}
-
 const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.surface },
   hero: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.lg, borderRadius: radius.lg, minHeight: 96 },
@@ -292,10 +271,7 @@ const useStyles = makeStyles((colors) => ({
   bigGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   bigAction: { flexBasis: "45%", flexGrow: 1, alignItems: "center", justifyContent: "center", paddingVertical: spacing.lg, gap: spacing.sm, minHeight: 104 },
   bigLabel: { fontFamily: fonts.displaySemi, fontSize: fontSizes.lg, color: colors.onSurface, textAlign: "center" },
-  quickRow: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
-  quickAction: { flexGrow: 1, minWidth: 100, alignItems: "center", paddingVertical: spacing.md, gap: 6 },
-  quickLabel: { fontSize: fontSizes.sm, color: colors.onSurfaceSecondary, fontWeight: "600" },
-  moreToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 48 },
+  moreToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 48 },
   listGap: { gap: spacing.sm },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
   rowLeft: { flexDirection: "row", alignItems: "center", gap: spacing.md, flex: 1 },

@@ -29,6 +29,7 @@ import {
 import { useToast } from "@/src/components/toast";
 import { VehicleService } from "@/src/components/vehicle-service";
 import { VehicleCosts } from "@/src/components/vehicle-costs";
+import { CopyInventory } from "@/src/components/copy-inventory";
 import { makeStyles, spacing, fonts, fontSizes, useTheme } from "@/src/theme";
 
 const RENEWAL_TYPES = ["assicurazione", "bollo", "revisione", "manutenzione"];
@@ -43,9 +44,10 @@ interface VehicleFormState {
   bollo_expiry: string | null;
   revisione_expiry: string | null;
   notes: string;
+  vehicle_type: "furgone" | "personale";
 }
 
-const emptyForm = (): VehicleFormState => ({ name: "", plate: "", brand: "", model: "", insurance_expiry: null, bollo_expiry: null, revisione_expiry: null, notes: "" });
+const emptyForm = (): VehicleFormState => ({ name: "", plate: "", brand: "", model: "", insurance_expiry: null, bollo_expiry: null, revisione_expiry: null, notes: "", vehicle_type: "furgone" });
 
 export default function VeicoloRoute() {
   return (
@@ -76,7 +78,7 @@ function VeicoloScreen() {
   useEffect(() => {
     if (vehicleQ.data) {
       const v = vehicleQ.data;
-      setForm({ name: v.name ?? "", plate: v.plate ?? "", brand: v.brand ?? "", model: v.model ?? "", insurance_expiry: v.insurance_expiry ?? null, bollo_expiry: v.bollo_expiry ?? null, revisione_expiry: v.revisione_expiry ?? null, notes: v.notes ?? "" });
+      setForm({ name: v.name ?? "", plate: v.plate ?? "", brand: v.brand ?? "", model: v.model ?? "", insurance_expiry: v.insurance_expiry ?? null, bollo_expiry: v.bollo_expiry ?? null, revisione_expiry: v.revisione_expiry ?? null, notes: v.notes ?? "", vehicle_type: v.vehicle_type === "personale" ? "personale" : "furgone" });
     }
   }, [vehicleQ.data]);
 
@@ -117,6 +119,14 @@ function VeicoloScreen() {
   const formView = (
     <>
       <KeyboardAwareScrollView contentContainerStyle={styles.content} bottomOffset={90} keyboardShouldPersistTaps="handled">
+        <View style={{ gap: spacing.xs }}>
+          <Text style={styles.sub}>Tipo veicolo</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }}>
+            <Chip label="Furgone aziendale" selected={form.vehicle_type === "furgone"} onPress={() => set("vehicle_type", "furgone")} testID="veicolo-tipo-furgone" />
+            <Chip label="Auto personale / Altro mezzo" selected={form.vehicle_type === "personale"} onPress={() => set("vehicle_type", "personale")} testID="veicolo-tipo-personale" />
+          </View>
+          <Text style={styles.sub}>{form.vehicle_type === "furgone" ? "Ha un proprio inventario ricambi a bordo." : "Solo scadenze, costi e interventi: nessun inventario ricambi."}</Text>
+        </View>
         <Input label="Nome veicolo *" testID="veicolo-input-nome" value={form.name} onChangeText={(v) => set("name", v)} placeholder="Es. Furgone officina" error={errors.name} />
         <Input label="Targa" testID="veicolo-input-targa" value={form.plate} onChangeText={(v) => set("plate", v.toUpperCase())} autoCapitalize="characters" placeholder="AB123CD" />
         <Input label="Marca" testID="veicolo-input-marca" value={form.brand} onChangeText={(v) => set("brand", v)} placeholder="Es. Fiat" />
@@ -179,6 +189,8 @@ function VeicoloScreen() {
       />
 
       <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: insets.bottom + 32, gap: spacing.md }}>
+      <Badge label={v.vehicle_type === "personale" ? "Auto personale / Altro mezzo" : "Furgone aziendale"} tone="neutral" testID="veicolo-tipo-badge" />
+      {v.vehicle_type === "personale" ? null : <CopyInventory vehicleId={v.id} />}
       <SectionTitle>Scadenze</SectionTitle>
       <Card testID="veicolo-deadline-card">
         {deadlines.length === 0 ? (

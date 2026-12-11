@@ -8,6 +8,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useEffect } from "react";
 
 import { ErrorBoundary } from "@/src/components/error-boundary";
+import { AppDrawer } from "@/src/components/app-drawer";
 import { ToastProvider } from "@/src/components/toast";
 import { AuthProvider } from "@/src/lib/auth";
 import { loadPrefs } from "@/src/lib/prefs";
@@ -61,6 +62,7 @@ export default function RootLayout() {
                     animationDuration: look.duration || undefined,
                   }}
                 />
+                <AppDrawer />
               </ToastProvider>
             </AuthProvider>
           </KeyboardProvider>

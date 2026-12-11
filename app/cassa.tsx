@@ -118,7 +118,7 @@ function Cassa() {
       {q.isLoading ? (
         <LoadingView />
       ) : !d ? (
-        <ErrorBanner message="Cassa non disponibile (serve la rete)" onRetry={() => q.refetch()} />
+        <ErrorBanner message="Cassa non pronta: tocca Riprova" onRetry={() => q.refetch()} />
       ) : (
         <KeyboardAwareScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + 40 }} bottomOffset={40} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={colors.brandPrimary} />}>
           <View style={styles.wide}>

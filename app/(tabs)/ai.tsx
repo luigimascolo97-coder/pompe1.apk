@@ -7,7 +7,10 @@ import * as ImagePicker from "expo-image-picker";
 import * as Speech from "expo-speech";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Linking, Modal, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, Linking, Modal, PanResponder, Platform, Pressable, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { openDrawer } from "@/src/components/app-drawer";
+import { GeminiModelPicker } from "@/src/components/gemini-model-picker";
+import { usePrefs } from "@/src/lib/prefs";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -15,7 +18,7 @@ import { Protected } from "@/src/lib/auth";
 import { storage } from "@/src/utils/storage";
 import { usesNativeTabs } from "@/src/navigation";
 import { streamAiChat, type AiMessage } from "@/src/lib/ai-stream";
-import { createThread, decideActions, deleteMemory, deleteThread, getMessages, listMemory, listThreads } from "@/src/lib/gemini";
+import { createThread, decideActions, geminiModel, deleteMemory, deleteThread, getMessages, listMemory, listThreads } from "@/src/lib/gemini";
 import { useDictation } from "@/src/lib/use-dictation";
 import { AiMarkdown } from "@/src/components/ai-markdown";
 import { Button, Chip, ConfirmDialog, Header, IconButton, MaterialCommunityIcons } from "@/src/components/ui";
@@ -32,7 +35,9 @@ interface Memory {
   id: string;
   text: string;
 }
-type Shown = AiMessage & { pending?: boolean; localImage?: string };
+type Shown = AiMessage & { pending?: boolean; localImage?: string; localImages?: string[] };
+type Att = { uri: string; fileName?: string | null; mimeType?: string | null };
+const MAX_PHOTOS = 5;
 
 const SUGGESTIONS = [
   { icon: "weather-sunny", text: "Buongiorno, cosa c'è da fare oggi?" },
@@ -79,12 +84,43 @@ function AiTab() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [msgs, setMsgs] = useState<Shown[]>([]);
   const [text, setText] = useState("");
-  const [image, setImage] = useState<{ uri: string; fileName?: string | null; mimeType?: string | null } | null>(null);
+  // fino a 5 foto per invio (oppure un documento PDF)
+  const [atts, setAtts] = useState<Att[]>([]);
+  const image = atts[0] ?? null;
+  const setImage = (x: Att | null) => setAtts(x ? [x] : []);
+  // scorrimento: freccia "ultimo messaggio" e cursore laterale trascinabile
+  const [scroll, setScroll] = useState({ y: 0, h: 1, view: 1 });
+  const atBottom = scroll.y + scroll.view >= scroll.h - 80;
+  const scrollRef = useRef(scroll);
+  scrollRef.current = scroll;
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    setScroll({ y: contentOffset.y, h: contentSize.height, view: layoutMeasurement.height });
+  };
+  const dragStart = useRef(0);
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        dragStart.current = scrollRef.current.y;
+      },
+      onPanResponderMove: (_e, g) => {
+        const { h, view } = scrollRef.current;
+        const track = Math.max(1, view - Math.max(40, (view * view) / h));
+        const y = Math.max(0, Math.min(h - view, dragStart.current + (g.dy / track) * (h - view)));
+        listRef.current?.scrollToOffset({ offset: y, animated: false });
+      },
+    }),
+  ).current;
   const [skipped, setSkipped] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  usePrefs();
+  const modelName = geminiModel().replace(/^gemini-/, "Gemini ");
   const [toDelete, setToDelete] = useState<Thread | null>(null);
   const abort = useRef<AbortController | null>(null);
   const [voiceOn, setVoiceOn] = useState(false);
@@ -199,10 +235,13 @@ function AiTab() {
         }
       }
     }
+    const photos = atts.filter((a) => (a.mimeType || "image/jpeg").startsWith("image/"));
+    const room = MAX_PHOTOS - photos.length;
+    if (room <= 0) return void toast.show(`Massimo ${MAX_PHOTOS} foto per invio`);
     const r = camera
-      ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.7 })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
-    if (!r.canceled && r.assets[0]) setImage(r.assets[0]);
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.5 })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.5, allowsMultipleSelection: room > 1, selectionLimit: room });
+    if (!r.canceled && r.assets.length) setAtts([...photos, ...r.assets.slice(0, room)]);
   };
   // fattura / DDT in PDF (o foto) dal telefono
   const pickDoc = async () => {
@@ -225,10 +264,11 @@ function AiTab() {
         await storage.setItem(LAST_THREAD, t.id);
       }
       const img = image;
+      const list = isPdf ? atts.slice(0, 1) : atts.slice(0, MAX_PHOTOS);
       const now = new Date().toISOString();
       setMsgs((m) => [
         ...m,
-        { id: `u-${now}`, role: "user", content: body || (isPdf ? `Documento: ${img?.fileName ?? "PDF"}` : "Guarda questa foto"), has_image: !!img && !isPdf, tools: [], created_at: now, pending: true, localImage: isPdf ? undefined : img?.uri },
+        { id: `u-${now}`, role: "user", content: body || (isPdf ? `Documento: ${img?.fileName ?? "PDF"}` : "Guarda questa foto"), has_image: !!img && !isPdf, tools: [], created_at: now, pending: true, localImage: isPdf ? undefined : img?.uri, localImages: !isPdf && list.length > 1 ? list.map((a) => a.uri) : undefined },
         { id: `a-${now}`, role: "assistant", content: "", has_image: false, tools: [], created_at: now, pending: true },
       ]);
       setText("");
@@ -238,7 +278,7 @@ function AiTab() {
       await streamAiChat(
         tid,
         body,
-        img ? { uri: img.uri, name: img.fileName || "foto.jpg", mimeType: img.mimeType || "image/jpeg" } : null,
+        list.map((a) => ({ uri: a.uri, name: a.fileName || "foto.jpg", mimeType: a.mimeType || "image/jpeg" })),
         (e) => {
           if (e.type === "delta") {
             setStatus(null);
@@ -249,7 +289,7 @@ function AiTab() {
           } else if (e.type === "done") {
             setMsgs((m) => [
               ...m.slice(0, -2).map((x) => (e.message.actions_status === "pending" && x.actions_status === "pending" ? { ...x, actions_status: "cancelled" as const } : x)),
-              { ...e.user, localImage: e.user.image ?? m[m.length - 2]?.localImage },
+              { ...e.user, localImage: e.user.image ?? m[m.length - 2]?.localImage, localImages: e.user.images ?? m[m.length - 2]?.localImages },
               e.message,
             ]);
             if (e.message.tools.some((t) => t.tool === "ricorda")) queryClient.invalidateQueries({ queryKey: ["ai-memory"] });
@@ -331,8 +371,14 @@ function AiTab() {
           </View>
         ) : null}
         <View style={[styles.bubble, mine ? { backgroundColor: colors.brandPrimary, borderBottomRightRadius: 4 } : { backgroundColor: colors.surfaceSecondary, borderColor: colors.border, borderWidth: 1, borderBottomLeftRadius: 4 }]}>
-          {item.localImage || item.image ? (
-            <Image source={{ uri: item.localImage ?? item.image }} style={styles.photo} contentFit="contain" />
+          {(item.localImages ?? item.images)?.length ? (
+            <View style={styles.photoGrid}>
+              {(item.localImages ?? item.images)!.map((u, i) => (
+                <Image key={u} source={{ uri: u }} recyclingKey={u} style={styles.photoSmall} contentFit="cover" accessibilityLabel={`Foto ${i + 1}`} />
+              ))}
+            </View>
+          ) : item.localImage || item.image ? (
+            <Image source={{ uri: item.localImage ?? item.image }} recyclingKey={item.localImage ?? item.image} style={styles.photo} contentFit="contain" />
           ) : null}
           {thinking ? (
             <View style={styles.thinking} testID="ai-thinking">
@@ -413,8 +459,10 @@ function AiTab() {
   return (
     <View style={[styles.screen, { backgroundColor: colors.surface }]} testID="ai-screen">
       <Header
+        onMenu={openDrawer}
         title="Diesel AI"
-        subtitle={currentTitle && threadId ? currentTitle.slice(0, 32) + (currentTitle.length > 32 ? "…" : "") : "Google Gemini"}
+        subtitle={`${modelName} ▾${currentTitle && threadId ? ` · ${currentTitle.slice(0, 22)}${currentTitle.length > 22 ? "…" : ""}` : ""}`}
+        onTitlePress={() => setModelOpen(true)}
         right={
           <View style={{ flexDirection: "row" }}>
             <IconButton icon={voiceOn ? "volume-high" : "volume-off"} tone={voiceOn ? "brand" : undefined} onPress={toggleVoice} testID="ai-voice-toggle" />
@@ -425,13 +473,24 @@ function AiTab() {
           </View>
         }
       />
+      <View style={{ flex: 1 }}>
       <FlatList
         ref={listRef}
         data={msgs}
         keyExtractor={(m) => m.id}
         renderItem={renderItem}
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 }}
-        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+        onContentSizeChange={() => {
+          if (!atBottom) return;
+          listRef.current?.scrollToEnd({ animated: false });
+          setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 120); // elementi misurati in ritardo
+        }}
+        onScroll={onScroll}
+        scrollEventThrottle={32}
+        showsVerticalScrollIndicator={false}
+        removeClippedSubviews={Platform.OS !== "web"}
+        windowSize={7}
+        initialNumToRender={Math.min(Math.max(msgs.length, 12), 40)}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         ListEmptyComponent={
@@ -459,6 +518,17 @@ function AiTab() {
           </View>
         }
       />
+      {scroll.h > scroll.view * 1.5 ? (
+        <View style={styles.scrollTrack} {...pan.panHandlers} testID="ai-scrollbar">
+          <View style={[styles.scrollThumb, { backgroundColor: colors.brandPrimary, height: Math.max(40, (scroll.view * scroll.view) / scroll.h), top: (scroll.y / Math.max(1, scroll.h - scroll.view)) * (scroll.view - Math.max(40, (scroll.view * scroll.view) / scroll.h)) }]} />
+        </View>
+      ) : null}
+      {!atBottom && msgs.length ? (
+        <Pressable onPress={() => { listRef.current?.scrollToEnd({ animated: true }); setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 350); }} style={[styles.toBottom, { backgroundColor: colors.brandPrimary }]} accessibilityLabel="Torna all'ultimo messaggio" testID="ai-scroll-bottom">
+          <MaterialCommunityIcons name="arrow-down" size={24} color={colors.onBrandPrimary} />
+        </Pressable>
+      ) : null}
+      </View>
       <KeyboardStickyView offset={{ closed: 0, opened: tabBar }}>
         <View style={[styles.composer, { borderTopColor: colors.border, backgroundColor: colors.surfaceSecondary }]}>
           {listening || dict.phase === "transcribing" || speaking || dict.error || dict.explain ? (
@@ -511,11 +581,23 @@ function AiTab() {
               )}
             </View>
           ) : null}
-          {image ? (
+          {image && isPdf ? (
             <View style={styles.attachRow} testID="ai-attachment">
-              {isPdf ? <MaterialCommunityIcons name="file-pdf-box" size={40} color={colors.brandPrimary} /> : <Image source={{ uri: image.uri }} style={styles.thumb} contentFit="cover" />}
-              <Text style={[styles.statusText, { flex: 1 }]} numberOfLines={1}>{isPdf ? image.fileName || "Documento allegato" : "Foto allegata"}</Text>
+              <MaterialCommunityIcons name="file-pdf-box" size={40} color={colors.brandPrimary} />
+              <Text style={[styles.statusText, { flex: 1 }]} numberOfLines={1}>{image.fileName || "Documento allegato"}</Text>
               <IconButton icon="close" onPress={() => setImage(null)} testID="ai-attachment-remove" />
+            </View>
+          ) : atts.length ? (
+            <View style={styles.attachRow} testID="ai-attachment">
+              <Text style={[styles.statusText, { fontWeight: "700" }]} testID="ai-photo-count">{atts.length}/{MAX_PHOTOS}</Text>
+              {atts.map((a, i) => (
+                <Pressable key={a.uri} onPress={() => setAtts((v) => v.filter((_, j) => j !== i))} testID={`ai-attachment-${i}`} accessibilityLabel={`Rimuovi foto ${i + 1}`}>
+                  <Image source={{ uri: a.uri }} style={styles.thumb} contentFit="cover" />
+                  <View style={[styles.thumbX, { backgroundColor: colors.surface }]}><MaterialCommunityIcons name="close" size={12} color={colors.onSurface} /></View>
+                </Pressable>
+              ))}
+              <View style={{ flex: 1 }} />
+              <IconButton icon="close" onPress={() => setAtts([])} testID="ai-attachment-remove" />
             </View>
           ) : null}
           <View style={styles.inputRow}>
@@ -565,6 +647,15 @@ function AiTab() {
           </View>
         </View>
       </KeyboardStickyView>
+
+      <Modal visible={modelOpen} transparent animationType="slide" onRequestClose={() => setModelOpen(false)}>
+        <Pressable style={styles.overlay} onPress={() => setModelOpen(false)}>
+          <Pressable style={[styles.sheet, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border, paddingBottom: insets.bottom + spacing.lg }]} testID="ai-model-sheet">
+            <Text style={styles.sheetTitle}>Modello di Diesel AI</Text>
+            <GeminiModelPicker onPicked={() => setModelOpen(false)} />
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <Modal visible={historyOpen} transparent animationType="slide" onRequestClose={() => setHistoryOpen(false)}>
         <Pressable style={styles.overlay} onPress={() => setHistoryOpen(false)}>
@@ -641,6 +732,12 @@ const useStyles = makeStyles((colors) => ({
   bubble: { maxWidth: "86%", borderRadius: radius.lg, paddingHorizontal: spacing.md, paddingVertical: spacing.sm + 2, gap: spacing.sm, flexShrink: 1 },
   mineText: { fontSize: fontSizes.base, lineHeight: 22 },
   photo: { width: 220, height: 160, borderRadius: radius.md },
+  photoGrid: { flexDirection: "row", flexWrap: "wrap", gap: 4, maxWidth: 232 },
+  photoSmall: { width: 72, height: 72, borderRadius: radius.sm },
+  thumbX: { position: "absolute", top: -4, right: -4, width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+  scrollTrack: { position: "absolute", right: 0, top: 0, bottom: 0, width: 24, alignItems: "center" },
+  scrollThumb: { position: "absolute", width: 6, borderRadius: 3, opacity: 0.6 },
+  toBottom: { position: "absolute", right: 28, bottom: 16, width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", elevation: 4 },
   thinking: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 2 },
   statusText: { color: colors.muted, fontSize: fontSizes.sm },
   toolRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },

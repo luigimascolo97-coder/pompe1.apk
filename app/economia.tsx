@@ -104,7 +104,7 @@ function Economia() {
           <Chip label="Ogni lavoro" selected={!workType} onPress={() => setWorkType("")} testID="econ-type-all" />
           {Object.entries(WORK_TYPE_LABELS).map(([k, l]) => <Chip key={k} label={String(l)} selected={workType === k} onPress={() => setWorkType(k)} testID={`econ-type-${k}`} />)}
         </View>
-        {q.isLoading ? <LoadingView /> : q.isError ? <ErrorBanner message={q.error instanceof Error ? q.error.message : "Errore"} onRetry={() => q.refetch()} /> : d ? (
+        {q.isLoading ? <LoadingView /> : q.isError ? <ErrorBanner message="Dati non pronti: tocca Riprova" onRetry={() => q.refetch()} /> : d ? (
           <>
             <View style={styles.kpis}>
               {([["Incassato", "incassato"], ["Emesso", "emesso"], ["Margine", "margine"]] as const).map(([label, k]) => (

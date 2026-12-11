@@ -1,4 +1,5 @@
 import type React from "react";
+import { openDrawer } from "@/src/components/app-drawer";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
@@ -6,6 +7,7 @@ import { FlatList, Pressable, RefreshControl, Text, useWindowDimensions, View } 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Protected } from "@/src/lib/auth";
+import { db } from "@/src/local/store";
 import { api } from "@/src/lib/api";
 import { CATEGORY_LABELS, eur } from "@/src/lib/format";
 import type { Part, Vehicle } from "@/src/lib/types";
@@ -40,6 +42,21 @@ const SEARCH_PLACEHOLDER: Record<SearchField, string> = {
   categoria: "Cerca per categoria…",
   fornitore: "Cerca per fornitore…",
 };
+
+type Sort = "nessuno" | "prezzo_su" | "prezzo_giu" | "qta_su" | "qta_giu" | "recenti" | "usati";
+const SORTS: { value: Sort; label: string }[] = [
+  { value: "nessuno", label: "Predefinito" },
+  { value: "prezzo_su", label: "Prezzo ↑" },
+  { value: "prezzo_giu", label: "Prezzo ↓" },
+  { value: "qta_su", label: "Quantità ↑" },
+  { value: "qta_giu", label: "Quantità ↓" },
+  { value: "recenti", label: "Ultimi caricati" },
+  { value: "usati", label: "Più usati" },
+];
+// Officina: prezzo d'acquisto IVA inclusa ("ci"); Furgone: prezzo di vendita "+iva"
+const purchaseVat = (p: Part) => (p.purchase_price_vat && p.purchase_price_vat > 0 ? p.purchase_price_vat : (p.purchase_price ?? 0) * 1.22);
+const shownPrice = (p: Part) => (p.vehicle_id ? p.sale_price ?? 0 : purchaseVat(p));
+const priceLabel = (p: Part) => (p.vehicle_id ? (p.sale_price > 0 ? `${eur(p.sale_price)} +iva` : "—") : purchaseVat(p) > 0 ? `${eur(purchaseVat(p))} ci` : "—");
 
 const isLow = (p: Part, minStock: number) => p.quantity <= (p.min_stock > 0 ? p.min_stock : minStock);
 
@@ -82,13 +99,26 @@ function Magazzino() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [onlyLow, setOnlyLow] = useState(false);
   const [moving, setMoving] = useState<Part | null>(null);
+  const [sort, setSort] = useState<Sort>("nessuno");
+  const [sortOpen, setSortOpen] = useState(false);
+  // pezzi più usati/caricati: somma delle quantità mosse (scarichi su lavori/furgone e carichi da fattura)
+  const usageQ = useQuery({
+    queryKey: ["parts-usage"],
+    enabled: sort === "usati",
+    queryFn: async () => {
+      const m: Record<string, number> = {};
+      for (const mv of (await db()).moves) m[String(mv.part_id)] = (m[String(mv.part_id)] ?? 0) + Math.abs(Number(mv.quantity) || 0);
+      return m;
+    },
+  });
   // "officina" oppure id del mezzo aziendale; ?w=furgone (da Home) apre il primo mezzo
   // la scelta manuale vale finché non si riapre il magazzino da Home (nuovo t)
   const { w, t } = useLocalSearchParams<{ w?: string; t?: string }>();
   const [picked, setPicked] = useState<{ t?: string; value: string } | null>(null);
 
   const vehiclesQ = useQuery({ queryKey: ["vehicles"], queryFn: () => api.get<Vehicle[]>("/api/vehicles") });
-  const vehicles = useMemo(() => vehiclesQ.data ?? [], [vehiclesQ.data]);
+  // solo i furgoni aziendali hanno un inventario (le auto personali no)
+  const vehicles = useMemo(() => (vehiclesQ.data ?? []).filter((v) => v.vehicle_type !== "personale"), [vehiclesQ.data]);
   // il furgone è il magazzino più usato: si apre per primo
   const fromParam = !w || w === "furgone" ? (vehicles[0]?.id ?? "officina") : w;
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -115,6 +145,7 @@ function Magazzino() {
         { value: "/movimenti?w=officina", label: "Movimenti", sub: "Carichi, scarichi e trasferimenti Officina → Furgone" },
         { value: "/scorte", label: "Ordini / Scorte", sub: "Scorte basse e ordine fornitori su WhatsApp" },
         { value: "/fornitori", label: "Fornitori e listini", sub: "Anagrafica condivisa con Entrate e Uscite" },
+        { value: "/equivalenti", label: "Collega equivalenti", sub: "Stesso pezzo di marche diverse (es. filtro CAV Bosch, UFI, Delphi)" },
       ];
 
   const restock = useMutation({
@@ -148,8 +179,18 @@ function Magazzino() {
         return has([p.name, p.supplier, CATEGORY_LABELS[p.category]]) || byCode;
       });
     }
-    return list;
-  }, [q.data, category, onlyLow, search, minStock, field, supplier]);
+    const use = usageQ.data ?? {};
+    const by: Record<Sort, ((a: Part, b: Part) => number) | null> = {
+      nessuno: null,
+      prezzo_su: (a, b) => shownPrice(a) - shownPrice(b),
+      prezzo_giu: (a, b) => shownPrice(b) - shownPrice(a),
+      qta_su: (a, b) => a.quantity - b.quantity,
+      qta_giu: (a, b) => b.quantity - a.quantity,
+      recenti: (a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+      usati: (a, b) => (use[b.id] ?? 0) - (use[a.id] ?? 0),
+    };
+    return by[sort] ? [...list].sort(by[sort]!) : list;
+  }, [q.data, category, onlyLow, search, minStock, field, supplier, sort, usageQ.data]);
   const activeFilters = (field !== "tutto" ? 1 : 0) + (supplier ? 1 : 0);
 
   const lowCount = (q.data ?? []).filter((p) => isLow(p, minStock)).length;
@@ -160,6 +201,7 @@ function Magazzino() {
       <View style={styles.screen} testID="magazzino-screen">
         <View style={[styles.top, { paddingTop: insets.top + spacing.sm }]}>
           <View style={styles.titleLine}>
+            <IconButton icon="menu" onPress={openDrawer} testID="header-menu-button" />
             <Text style={styles.screenTitle}>Magazzino</Text>
             <Text style={styles.count} numberOfLines={1} testID="magazzino-subtitle">
               {q.data?.length ?? 0} {q.data?.length === 1 ? "articolo" : "articoli"} · {eur(totalValue)}
@@ -176,15 +218,15 @@ function Magazzino() {
             <SegmentButton label="Officina" icon="garage" selected={!isVan} onPress={() => { setWarehouse("officina"); setSupplier(null); }} testID="magazzino-switch-officina" />
           </View>
           <View style={[styles.searchRow, narrow && { flexWrap: "wrap" }]}>
-            <View style={narrow ? { width: "100%" } : { flex: 1 }}>
-              <Input
-                testID="magazzino-search-input"
-                placeholder={SEARCH_PLACEHOLDER[field]}
-                value={search}
-                onChangeText={setSearch}
-                returnKeyType="search"
-                clearButtonMode="while-editing"
-              />
+            <View style={[narrow ? { width: "100%" } : { flex: 1 }, styles.searchBox]}>
+              <View style={{ flex: 1 }}>
+                <Input testID="magazzino-search-input" placeholder={SEARCH_PLACEHOLDER[field]} value={search} onChangeText={setSearch} returnKeyType="search" />
+              </View>
+              {search ? (
+                <Pressable onPress={() => setSearch("")} hitSlop={8} style={styles.clearBtn} accessibilityLabel="Svuota ricerca" testID="magazzino-search-clear">
+                  <MaterialCommunityIcons name="close-circle" size={24} color={colors.onSurfaceSecondary} />
+                </Pressable>
+              ) : null}
             </View>
             {isVan ? (
               <QuickButton icon="truck-check-outline" label={restockCount ? `Da rimettere (${restockCount})` : "Da rimettere"} highlight={restockCount > 0} onPress={() => router.push(`/carico/${warehouse}`)} testID="van-restock-button" grow={narrow} />
@@ -228,6 +270,7 @@ function Magazzino() {
           ) : null}
         </View>
         <ChipRow testID="magazzino-filter-chips">
+          <Chip label={`⇅ ${sort === "nessuno" ? "Ordina" : SORTS.find((x) => x.value === sort)!.label}`} selected={sort !== "nessuno"} onPress={() => setSortOpen(true)} testID="magazzino-sort-button" />
           {CATEGORIES.map((c) => (
             <Chip key={c.value} label={c.label} selected={category === c.value} onPress={() => setCategory(c.value)} testID={`magazzino-filter-${c.value}`} />
           ))}
@@ -279,6 +322,7 @@ function Magazzino() {
           testID="nuovo-ricambio-fab"
         />}
         <TransferSheet part={moving} onClose={() => setMoving(null)} />
+        <SelectSheet visible={sortOpen} title="Ordina prodotti" options={SORTS} value={sort} onSelect={(v) => setSort(v as Sort)} onClose={() => setSortOpen(false)} testID="magazzino-sort" />
         <SelectSheet
           visible={toolsOpen}
           title={isVan ? "Strumenti furgone" : "Strumenti officina"}
@@ -338,7 +382,7 @@ function PartCard({ part, view, onPress, onRestock, onUse, onMove }: { part: Par
           <Text style={styles.compactName} numberOfLines={1}>{part.name}</Text>
           <Text style={styles.sub} numberOfLines={1}>
             {part.code ? `${part.code} · ` : ""}
-            {part.sale_price > 0 ? eur(part.sale_price) : "—"}
+            {priceLabel(part)}
             {low ? (part.quantity <= 0 ? " · ESAURITO" : " · SOTTO SCORTA") : ""}
           </Text>
         </Pressable>
@@ -377,7 +421,7 @@ function PartCard({ part, view, onPress, onRestock, onUse, onMove }: { part: Par
         <Text style={styles.minLabel}>min. {part.min_stock || minStock}</Text>
       </View>
       <View style={styles.rowTop}>
-        <Text style={styles.price}>{part.sale_price > 0 ? eur(part.sale_price) : "—"}</Text>
+        <Text style={styles.price} testID={`part-price-${part.id}`}>{priceLabel(part)}</Text>
         <View style={styles.actions}>
           <IconButton icon="pencil" onPress={onPress} testID={`part-edit-${part.id}`} />
           {part.vehicle_id ? (
@@ -400,6 +444,8 @@ const useStyles = makeStyles((colors) => ({
   screenTitle: { fontFamily: fonts.displayBold, fontSize: 26, color: colors.onSurface },
   count: { flexShrink: 1, color: colors.muted, fontSize: fontSizes.sm },
   searchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  searchBox: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  clearBtn: { width: 44, height: 48, alignItems: "center", justifyContent: "center" },
   quick: { minHeight: 48, minWidth: 48, paddingHorizontal: spacing.md, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, maxWidth: 210 },
   quickText: { fontSize: fontSizes.sm, fontWeight: "700", flexShrink: 1 },
   segment: { flexDirection: "row", gap: spacing.xs, padding: 4, borderRadius: 16, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },

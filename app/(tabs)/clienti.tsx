@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { openDrawer } from "@/src/components/app-drawer";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-native";
@@ -45,7 +46,7 @@ function Clienti() {
   return (
     <Protected>
       <View style={styles.screen} testID="clienti-screen">
-        <Header title={tab === "clienti" ? "Clienti" : "Fornitori"} subtitle={tab === "clienti" ? `${q.data?.length ?? 0} clienti registrati` : "Chi ti vende ricambi e servizi"} />
+        <Header onMenu={openDrawer} title={tab === "clienti" ? "Clienti" : "Fornitori"} subtitle={tab === "clienti" ? `${q.data?.length ?? 0} clienti registrati` : "Chi ti vende ricambi e servizi"} />
         <View style={styles.tabs}>
           <Chip label="Clienti" selected={tab === "clienti"} onPress={() => { setTab("clienti"); setSearch(""); }} testID="rubrica-tab-clienti" />
           <Chip label="Fornitori" selected={tab === "fornitori"} onPress={() => { setTab("fornitori"); setSearch(""); }} testID="rubrica-tab-fornitori" />

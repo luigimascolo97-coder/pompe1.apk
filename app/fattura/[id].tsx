@@ -142,41 +142,15 @@ function FatturaScreen() {
   // ---------------------------------------------------------------
   // CREATE
   // ---------------------------------------------------------------
+  // emissione fatture disattivata: si fanno solo su Aruba e si importano
   if (isNew) {
-    const noCustomers = !customersQ.isLoading && (customersQ.data ?? []).length === 0;
     return (
       <Screen testID="fattura-form-screen">
-        <Header title="Nuova fattura" subtitle="Numero assegnato automaticamente" onBack={() => safeBack(router)} />
-        {noCustomers ? (
-          <Card style={styles.hintCard}>
-            <Text style={styles.hintText}>Prima di emettere una fattura, aggiungi un cliente.</Text>
-            <Button label="Aggiungi cliente" icon="plus" onPress={() => router.push("/cliente/nuova")} testID="fattura-goto-cliente-button" />
-          </Card>
-        ) : (
-          <>
-            <KeyboardAwareScrollView contentContainerStyle={styles.content} bottomOffset={90} keyboardShouldPersistTaps="handled">
-              <View>
-                <Text style={styles.label}>Cliente *</Text>
-                <Pressable onPress={() => setCustomerPicker(true)} style={styles.selectButton} testID="fattura-customer-select">
-                  <Text style={[styles.selectText, { color: selectedCustomer ? colors.onSurface : colors.muted }]} numberOfLines={1}>
-                    {selectedCustomer ? selectedCustomer.name : "Seleziona cliente"}
-                  </Text>
-                  <MaterialCommunityIcons name="chevron-down" size={20} color={colors.muted} />
-                </Pressable>
-                {errors.customer_id ? <Text style={styles.errorText}>{errors.customer_id}</Text> : null}
-              </View>
-              <DateField label="Data emissione" testID="fattura-input-emissione" value={issueDate} onChange={setIssueDate} />
-              <DateField label="Scadenza pagamento" testID="fattura-input-scadenza" value={dueDate} onChange={setDueDate} />
-              <Input label="Importo (€) *" testID="fattura-input-importo" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00" error={errors.amount} />
-              <Input label="Note" testID="fattura-input-note" value={notes} onChangeText={setNotes} multiline placeholder="Descrizione lavori, numero ordine…" />
-              <View style={{ height: 120 + insets.bottom }} />
-            </KeyboardAwareScrollView>
-            <KeyboardStickyView style={styles.sticky} offset={{ closed: 0, opened: -12 }}>
-              <Button label="Emetti fattura" onPress={() => validate() && save.mutate()} loading={save.isPending} full testID="fattura-save-button" />
-            </KeyboardStickyView>
-            <SelectSheet visible={customerPicker} title="Seleziona cliente" options={customerOptions} value={customerId} onSelect={setCustomerId} onClose={() => setCustomerPicker(false)} testID="fattura-customer-picker" />
-          </>
-        )}
+        <Header title="Fatture" onBack={() => safeBack(router)} />
+        <Card style={styles.hintCard}>
+          <Text style={styles.hintText}>Le fatture si emettono su Aruba Fatture Elettroniche. Qui importi i PDF o l&apos;archivio annuale (ZIP/XML/CSV).</Text>
+          <Button label="Importa da Aruba" icon="file-import-outline" onPress={() => router.replace("/entrate-uscite")} testID="fattura-goto-aruba" />
+        </Card>
       </Screen>
     );
   }

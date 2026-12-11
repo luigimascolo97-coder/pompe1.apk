@@ -123,17 +123,15 @@ function Fatture() {
             ListEmptyComponent={
               <EmptyState
                 icon="file-document-outline"
-                title="Nessuna fattura emessa"
-                message={search || filter !== "tutte" ? "Nessun risultato per i filtri attivi" : "Emetti la prima fattura a un cliente"}
-                actionLabel={search || filter !== "tutte" ? undefined : "Emetti fattura"}
-                onAction={search || filter !== "tutte" ? undefined : () => router.push("/fattura/nuova")}
+                title="Nessuna fattura"
+                message={search || filter !== "tutte" ? "Nessun risultato per i filtri attivi" : "Le fatture si emettono su Aruba: importa PDF o archivio annuale da Entrate/Uscite"}
                 testID="fatture-empty"
               />
             }
           />
         )}
 
-        <FAB label="Emetti fattura" icon="plus" onPress={() => router.push("/fattura/nuova")} bottom={insets.bottom + 16} testID="nuova-fattura-fab" />
+        <FAB label="Importa da Aruba" icon="file-import-outline" onPress={() => router.push("/entrate-uscite")} bottom={insets.bottom + 16} testID="fatture-aruba-fab" />
         </>
         )}
       </View>
