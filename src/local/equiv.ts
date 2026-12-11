@@ -37,3 +37,53 @@ export async function linkedParts(part: Pick<LPart, "id" | "code">) {
   const parts = d.parts.filter((p) => !p.deleted_at && p.id !== part.id && memberKey(p) !== key && g.members.includes(memberKey(p)));
   return { group: g, parts, vans: d.vans };
 }
+
+const ncode = (c?: string) => (c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+// equivalenti DISPONIBILI (giacenza > 0) per un pezzo finito: gruppo collegato + articoli che condividono un codice
+export async function availableEquivalents(part: Pick<LPart, "id" | "code" | "alt_codes">, parts?: LPart[], groups?: EquivGroup[]) {
+  const all = parts ?? (await db()).parts.filter((p) => !p.deleted_at);
+  const gs = groups ?? (await listGroups());
+  const key = memberKey(part);
+  const g = gs.find((x) => x.members.includes(key));
+  const mine = new Set([part.code, ...(part.alt_codes ?? []).map((a) => a.code)].map(ncode).filter(Boolean));
+  return all.filter((p) => {
+    if (p.id === part.id || p.quantity <= 0 || memberKey(p) === key) return false;
+    if (g?.members.includes(memberKey(p))) return true;
+    return [p.code, ...(p.alt_codes ?? []).map((a) => a.code)].some((c) => mine.has(ncode(c)));
+  });
+}
+
+export interface EquivSuggestion { name: string; members: string[]; reason: string }
+
+// Diesel AI propone gruppi di equivalenti (marche/codici diversi): l'utente li collega con un tocco
+export async function suggestGroups(signal?: AbortSignal): Promise<EquivSuggestion[]> {
+  const { geminiGenerate } = await import("@/src/lib/gemini");
+  const parts = (await db()).parts.filter((p) => !p.deleted_at);
+  const groups = await listGroups();
+  const grouped = new Set(groups.flatMap((g) => g.members));
+  const catalog = new Map<string, LPart>();
+  for (const p of parts) {
+    const k = memberKey(p);
+    if (!catalog.has(k) || (!p.vehicle_id && catalog.get(k)!.vehicle_id)) catalog.set(k, p);
+  }
+  const items = [...catalog.entries()].slice(0, 600).map(([k, p], i) => ({ n: i, nome: p.name, codice: p.code, altri: (p.alt_codes ?? []).map((a) => a.code).join(","), marca: p.supplier, cat: p.category, k }));
+  if (items.length < 2) return [];
+  const prompt = `Elenco articoli del magazzino di un'officina diesel (JSON). Trova gruppi di articoli EQUIVALENTI/INTERCAMBIABILI di marche o codici diversi (es. stesso filtro gasolio CAV di Bosch, UFI, Delphi; stessa candeletta; stesso polverizzatore). Solo gruppi di cui sei ragionevolmente sicuro (incroci codici noti o descrizione chiaramente uguale). Rispondi SOLO con JSON: {"gruppi":[{"nome":"","articoli":[n,n],"motivo":""}]}\n${JSON.stringify(items.map(({ k: _k, ...x }) => x))}`;
+  const txt = await geminiGenerate([{ role: "user", parts: [{ text: prompt }] }], "Sei un esperto di ricambi diesel. Rispondi solo con JSON valido.", signal);
+  const json = txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1);
+  let data: { gruppi?: { nome?: string; articoli?: number[]; motivo?: string }[] } = {};
+  try {
+    data = JSON.parse(json);
+  } catch {
+    throw new Error("Diesel AI non ha dato una risposta leggibile, riprova");
+  }
+  const out: EquivSuggestion[] = [];
+  for (const g of data.gruppi ?? []) {
+    const members = [...new Set((g.articoli ?? []).map((n) => items[n]?.k).filter((k): k is string => !!k))];
+    // già tutti nello stesso gruppo: niente da proporre
+    if (members.length < 2 || members.every((m) => grouped.has(m) && groups.some((x) => members.every((y) => x.members.includes(y))))) continue;
+    out.push({ name: String(g.nome ?? "").slice(0, 60), members, reason: String(g.motivo ?? "").slice(0, 200) });
+  }
+  return out;
+}

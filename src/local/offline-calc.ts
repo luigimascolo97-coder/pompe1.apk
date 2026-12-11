@@ -22,7 +22,7 @@ export class OfflineError extends Error {
   status = 400;
 }
 
-export const isOfflineRoute = (path: string) => /^\/api\/(waste(\/|$|\?)|stats\/economics|expenses\/plan|calibrations(\?|$|\/(?!.*\/file)))/.test(path);
+export const isOfflineRoute = (path: string) => /^\/api\/(cash(\/|$|\?)|waste(\/|$|\?)|stats\/economics|expenses\/plan|calibrations(\?|$|\/(?!.*\/file)))/.test(path);
 
 // ---------------- Olio e filtri ----------------
 interface WasteLocal { entries: Rec[]; company?: string; phone?: string; seeded?: boolean }
@@ -257,8 +257,108 @@ async function calsLocal(method: string, path: string, q: URLSearchParams) {
   return rows;
 }
 
+// ---------------- Cassa e portafogli ----------------
+const CASH = "local_cash_v1";
+interface CashLocal { base: { portafoglio: number; cassa: number }; since: string | null; moves: Rec[]; reminders: Rec[]; srvMoves: Rec[]; srvReminders: Rec[]; srvOwed: number; seeded?: boolean }
+const cashSave = (c: CashLocal) => storage.setItem(CASH, c as never);
+function cashServer(c: CashLocal, s: Rec) {
+  c.base = { portafoglio: num(s.portafoglio), cassa: num(s.cassa) };
+  c.srvMoves = list(s.moves);
+  c.srvReminders = list(s.reminders);
+  const p = s.proposal as Rec | null;
+  c.srvOwed = p ? (p.direction === "cassa_a_portafoglio" ? 1 : -1) * num(p.amount) : 0;
+}
+async function cashDb(): Promise<CashLocal> {
+  const c = ((await storage.getItem(CASH, null as never)) as CashLocal | null) ?? { base: { portafoglio: 0, cassa: 0 }, since: null, moves: [], reminders: [], srvMoves: [], srvReminders: [], srvOwed: 0 };
+  if (!c.seeded) {
+    const s = await cache<Rec | null>("/api/cash", null); // ultima copia nota: da lì ripartono i saldi
+    if (s) cashServer(c, s);
+    c.seeded = true;
+    await cashSave(c);
+  }
+  return c;
+}
+const cashSign = (m: Rec) => (m.kind === "incasso" || m.kind === "giroconto_in" ? 1 : -1) * num(m.amount);
+const cashActive = (c: CashLocal) => c.moves.filter((m) => !c.since || String(m.created_at) >= c.since);
+const cashOwed = (c: CashLocal) =>
+  r2(cashActive(c).reduce((a, m) => (m.kind !== "spesa" || m.reconciled ? a : m.account === "portafoglio" && m.purpose === "officina" ? a + num(m.amount) : m.account === "cassa" && m.purpose === "personale" ? a - num(m.amount) : a), c.srvOwed));
+function cashOverview(c: CashLocal) {
+  const bal: Record<string, number> = { ...c.base };
+  for (const m of cashActive(c)) bal[String(m.account)] = (bal[String(m.account)] ?? 0) + cashSign(m);
+  const o = cashOwed(c);
+  const fmt = Math.abs(o).toFixed(2).replace(".", ",");
+  const td = today();
+  const moves = [...c.moves, ...c.srvMoves].sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+  const todays = moves.filter((m) => m.date === td);
+  const sum = (k: string) => r2(todays.filter((m) => m.kind === k).reduce((a, m) => a + num(m.amount), 0));
+  return {
+    portafoglio: r2(bal.portafoglio), cassa: r2(bal.cassa),
+    proposal: Math.abs(o) >= 0.01 ? { amount: Math.abs(o), direction: o > 0 ? "cassa_a_portafoglio" : "portafoglio_a_cassa", text: o > 0 ? `Prendi ${fmt} € dalla cassa officina e rimettili nel portafogli` : `Rimetti ${fmt} € dal portafogli nella cassa officina` } : null,
+    today: { spese: sum("spesa"), incassi: sum("incasso") },
+    moves: moves.slice(0, 300),
+    reminders: [...c.srvReminders, ...c.reminders].sort((a, b) => String(a.due_date ?? "9").localeCompare(String(b.due_date ?? "9"))).map((r) => ({ ...r, due: !!r.due_date && String(r.due_date) <= td })),
+  };
+}
+function cashRebalance(c: CashLocal) {
+  const o = cashOwed(c);
+  if (Math.abs(o) < 0.01) return false;
+  const [src, dst] = o > 0 ? ["cassa", "portafoglio"] : ["portafoglio", "cassa"];
+  const t = new Date().toISOString();
+  for (const m of cashActive(c)) if (m.kind === "spesa") m.reconciled = true;
+  const g = { amount: Math.abs(o), purpose: "officina", description: "Ribilanciamento serale", date: today(), reconciled: true, created_at: t };
+  c.moves.push({ ...g, id: rid("cl"), kind: "giroconto_out", account: src }, { ...g, id: rid("cl"), kind: "giroconto_in", account: dst });
+  c.srvOwed = 0;
+  return true;
+}
+// il server ha risposto: i suoi dati + i movimenti segnati sul telefono
+export async function cashAfterServer(path: string, v: unknown) {
+  const c = await cashDb();
+  if (path.endsWith("/opening")) c.since = new Date().toISOString();
+  const s = v as Rec | null;
+  if (s && typeof s === "object" && "portafoglio" in s) cashServer(c, s);
+  if (path.endsWith("/rebalance")) cashRebalance(c);
+  await cashSave(c);
+  return s && typeof s === "object" && "portafoglio" in s ? cashOverview(c) : v;
+}
+async function cashLocal(method: string, path: string, b: Rec | null) {
+  const c = await cashDb();
+  const seg = path.split("/"); // ["", "api", "cash", "moves", id]
+  let out: unknown;
+  if (method === "POST" && seg[3] === "moves") {
+    const amount = r2(num(b?.amount));
+    if (!(amount > 0)) throw new OfflineError("Importo non valido");
+    const m = { id: rid("cl"), kind: b?.kind === "incasso" ? "incasso" : "spesa", amount, account: b?.account === "cassa" ? "cassa" : "portafoglio", purpose: b?.purpose === "personale" ? "personale" : "officina", description: String(b?.description ?? "").trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(String(b?.date ?? "")) ? String(b?.date) : today(), reconciled: false, created_at: new Date().toISOString() };
+    c.moves.push(m);
+    out = m;
+  } else if (method === "DELETE" && seg[3] === "moves") {
+    const old = c.srvMoves.find((m) => String(m.id) === seg[4]);
+    if (old) c.base[String(old.account) as "cassa"] = r2(c.base[String(old.account) as "cassa"] - cashSign(old)); // movimento già nei saldi di partenza: lo storno
+    c.moves = c.moves.filter((m) => String(m.id) !== seg[4]);
+    c.srvMoves = c.srvMoves.filter((m) => String(m.id) !== seg[4]);
+    out = null;
+  } else if (method === "POST" && seg[3] === "rebalance") {
+    if (!cashRebalance(c)) throw new OfflineError("Niente da ribilanciare");
+  } else if (method === "POST" && seg[3] === "opening") {
+    c.base = { portafoglio: r2(num(b?.portafoglio)), cassa: r2(num(b?.cassa)) };
+    c.since = new Date().toISOString();
+    c.srvOwed = 0;
+  } else if (method === "POST" && seg[3] === "reminders" && seg[5] === "done") {
+    c.reminders = c.reminders.filter((r) => String(r.id) !== seg[4]);
+    c.srvReminders = c.srvReminders.filter((r) => String(r.id) !== seg[4]);
+    out = { ok: true };
+  } else if (method === "POST" && seg[3] === "reminders") {
+    if (!String(b?.text ?? "").trim()) throw new OfflineError("Scrivi il promemoria");
+    const r = { id: rid("cr"), text: String(b?.text).trim(), due_date: b?.due_date ?? null, amount: b?.amount ?? null, done: false, created_at: new Date().toISOString() };
+    c.reminders.push(r);
+    out = r;
+  }
+  await cashSave(c);
+  return out === undefined ? cashOverview(c) : out;
+}
+
 export async function handleOffline(method: string, path: string, body: Rec | null, user: User): Promise<unknown> {
   const q = new URLSearchParams(path.split("?")[1] ?? "");
+  if (path.startsWith("/api/cash")) return cashLocal(method, path.split("?")[0], body);
   if (path.startsWith("/api/waste")) return wasteLocal(method, path.split("?")[0], body, user);
   if (path.startsWith("/api/stats/economics")) return economicsLocal(q);
   if (path.startsWith("/api/expenses/plan")) return planLocal(q);

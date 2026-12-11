@@ -49,7 +49,7 @@ export async function toFormDataPart(file: LocalFile): Promise<Blob> {
 
 export async function uploadForm(url: string, opts: UploadOptions): Promise<Response> {
   // senza indirizzo del server (APK offline) l'URL sarebbe relativo: errore chiaro invece del crash di rete
-  if (!/^https?:\/\//i.test(url)) throw new Error("Questa funzione usa il server dell'officina: non disponibile in modalità solo telefono");
+  if (!/^https?:\/\//i.test(url)) throw new Error("Lettura automatica non attiva su questo telefono: usa Diesel AI o l'importazione Aruba");
   const form = new FormData();
   for (const [k, v] of Object.entries(opts.fields ?? {})) form.append(k, v);
   for (const [field, file] of Object.entries(opts.files)) {
