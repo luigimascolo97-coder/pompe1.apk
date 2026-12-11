@@ -1,4 +1,5 @@
 import type React from "react";
+import { lab, useLab } from "@/src/lib/lab";
 import { openDrawer } from "@/src/components/app-drawer";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -89,7 +90,8 @@ function Magazzino() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
-  const { minStock, warehouseView: view } = usePrefs(); // soglia scelta in Impostazioni per i ricambi senza scorta minima propria
+  const { minStock, warehouseView: view0 } = usePrefs();
+  const view = useLab().thumbs ? view0 : "nophoto"; // Lab: niente miniature // soglia scelta in Impostazioni per i ricambi senza scorta minima propria
   const narrow = useWindowDimensions().width < 600; // telefono: ricerca a tutta larghezza, pulsanti sotto
 
   const [category, setCategory] = useState("tutti");
@@ -99,7 +101,7 @@ function Magazzino() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [onlyLow, setOnlyLow] = useState(false);
   const [moving, setMoving] = useState<Part | null>(null);
-  const [sort, setSort] = useState<Sort>("nessuno");
+  const [sort, setSort] = useState<Sort>(() => lab<Sort>("sort"));
   const [sortOpen, setSortOpen] = useState(false);
   // pezzi più usati/caricati: somma delle quantità mosse (scarichi su lavori/furgone e carichi da fattura)
   const usageQ = useQuery({

@@ -31,6 +31,7 @@ import { JobBenchPhotos } from "@/src/components/bench-photos";
 import { FaultHistory } from "@/src/components/fault-history";
 import { TechMatches } from "@/src/components/tech-matches";
 import { JobCalibrationSection, JobInvoiceSection, JobPartsSection, VatBreakdown } from "@/src/components/job-extras";
+import { lab } from "@/src/lib/lab";
 import { JobPaymentsSection } from "@/src/components/job-payments";
 import { makeStyles, spacing, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -96,6 +97,7 @@ function LavoroScreen() {
   const [form, setForm] = useState<JobFormState>(() => ({
     ...emptyForm(),
     scheduled_date: date && isValidDateStr(date) ? date : todayStr(),
+    priority: lab<string>("jobPriority"),
   }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [customerPicker, setCustomerPicker] = useState(false);
@@ -169,7 +171,7 @@ function LavoroScreen() {
   const save = useMutation({
     mutationFn: async () => {
       const payload = buildPayload();
-      return isNew ? api.post<Job>("/api/jobs", payload) : api.patch<Job>(`/api/jobs/${id}`, payload);
+      return isNew ? api.post<Job>("/api/jobs", { ...payload, ...(lab("jobInvoice") === "chiedi" ? {} : { to_invoice: lab("jobInvoice") === "si" }) }) : api.patch<Job>(`/api/jobs/${id}`, payload);
     },
     onSuccess: () => {
       queryClient.invalidateQueries();

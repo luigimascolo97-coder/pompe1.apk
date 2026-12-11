@@ -8,9 +8,11 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useEffect } from "react";
 
 import { ErrorBoundary } from "@/src/components/error-boundary";
+import { IntroAnimation } from "@/src/components/intro-animation";
 import { AppDrawer } from "@/src/components/app-drawer";
 import { ToastProvider } from "@/src/components/toast";
 import { AuthProvider } from "@/src/lib/auth";
+import { loadLab } from "@/src/lib/lab";
 import { loadPrefs } from "@/src/lib/prefs";
 import { autoLocalWarehouse } from "@/src/components/local-warehouse-card";
 import { StatusBar } from "expo-status-bar";
@@ -27,7 +29,7 @@ export default function RootLayout() {
   const { colors, scheme } = useTheme();
   const look = useLook();
   useEffect(() => {
-    void loadPrefs();
+    void loadPrefs().then(() => loadLab());
     void autoLocalWarehouse(); // magazzino sul telefono in automatico (la prima volta che c'è rete)
   }, []);
   // Barlow Condensed (4 pesi) per i titoli; corpo con font di sistema.
@@ -63,6 +65,7 @@ export default function RootLayout() {
                   }}
                 />
                 <AppDrawer />
+                {fontsReady ? <IntroAnimation /> : null}
               </ToastProvider>
             </AuthProvider>
           </KeyboardProvider>

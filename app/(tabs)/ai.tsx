@@ -8,6 +8,8 @@ import * as Speech from "expo-speech";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Linking, Modal, PanResponder, Platform, Pressable, Text, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { KeepAwake } from "@/src/components/keep-awake";
+import { lab } from "@/src/lib/lab";
 import { openDrawer } from "@/src/components/app-drawer";
 import { GeminiModelPicker } from "@/src/components/gemini-model-picker";
 import { usePrefs } from "@/src/lib/prefs";
@@ -37,7 +39,7 @@ interface Memory {
 }
 type Shown = AiMessage & { pending?: boolean; localImage?: string; localImages?: string[] };
 type Att = { uri: string; fileName?: string | null; mimeType?: string | null };
-const MAX_PHOTOS = 5;
+const maxPhotos = () => lab<number>("maxPhotos") || 5; // Lab: foto per invio
 
 const SUGGESTIONS = [
   { icon: "weather-sunny", text: "Buongiorno, cosa c'è da fare oggi?" },
@@ -236,11 +238,11 @@ function AiTab() {
       }
     }
     const photos = atts.filter((a) => (a.mimeType || "image/jpeg").startsWith("image/"));
-    const room = MAX_PHOTOS - photos.length;
-    if (room <= 0) return void toast.show(`Massimo ${MAX_PHOTOS} foto per invio`);
+    const room = maxPhotos() - photos.length;
+    if (room <= 0) return void toast.show(`Massimo ${maxPhotos()} foto per invio`);
     const r = camera
-      ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.5 })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.5, allowsMultipleSelection: room > 1, selectionLimit: room });
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: lab<number>("photoQuality") || 0.5 })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: lab<number>("photoQuality") || 0.5, allowsMultipleSelection: room > 1, selectionLimit: room });
     if (!r.canceled && r.assets.length) setAtts([...photos, ...r.assets.slice(0, room)]);
   };
   // fattura / DDT in PDF (o foto) dal telefono
@@ -264,7 +266,7 @@ function AiTab() {
         await storage.setItem(LAST_THREAD, t.id);
       }
       const img = image;
-      const list = isPdf ? atts.slice(0, 1) : atts.slice(0, MAX_PHOTOS);
+      const list = isPdf ? atts.slice(0, 1) : atts.slice(0, maxPhotos());
       const now = new Date().toISOString();
       setMsgs((m) => [
         ...m,
@@ -458,6 +460,7 @@ function AiTab() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.surface }]} testID="ai-screen">
+      <KeepAwake />
       <Header
         onMenu={openDrawer}
         title="Diesel AI"
@@ -518,12 +521,12 @@ function AiTab() {
           </View>
         }
       />
-      {scroll.h > scroll.view * 1.5 ? (
+      {lab("chatScrub") && scroll.h > scroll.view * 1.5 ? (
         <View style={styles.scrollTrack} {...pan.panHandlers} testID="ai-scrollbar">
           <View style={[styles.scrollThumb, { backgroundColor: colors.brandPrimary, height: Math.max(40, (scroll.view * scroll.view) / scroll.h), top: (scroll.y / Math.max(1, scroll.h - scroll.view)) * (scroll.view - Math.max(40, (scroll.view * scroll.view) / scroll.h)) }]} />
         </View>
       ) : null}
-      {!atBottom && msgs.length ? (
+      {lab("chatJump") && !atBottom && msgs.length ? (
         <Pressable onPress={() => { listRef.current?.scrollToEnd({ animated: true }); setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 350); }} style={[styles.toBottom, { backgroundColor: colors.brandPrimary }]} accessibilityLabel="Torna all'ultimo messaggio" testID="ai-scroll-bottom">
           <MaterialCommunityIcons name="arrow-down" size={24} color={colors.onBrandPrimary} />
         </Pressable>
@@ -589,7 +592,7 @@ function AiTab() {
             </View>
           ) : atts.length ? (
             <View style={styles.attachRow} testID="ai-attachment">
-              <Text style={[styles.statusText, { fontWeight: "700" }]} testID="ai-photo-count">{atts.length}/{MAX_PHOTOS}</Text>
+              <Text style={[styles.statusText, { fontWeight: "700" }]} testID="ai-photo-count">{atts.length}/{maxPhotos()}</Text>
               {atts.map((a, i) => (
                 <Pressable key={a.uri} onPress={() => setAtts((v) => v.filter((_, j) => j !== i))} testID={`ai-attachment-${i}`} accessibilityLabel={`Rimuovi foto ${i + 1}`}>
                   <Image source={{ uri: a.uri }} style={styles.thumb} contentFit="cover" />

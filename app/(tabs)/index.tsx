@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BrandSheet, ShopLogo, useLogoUrl, useSettings } from "@/src/components/brand";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,6 +21,7 @@ import { Badge, Card, Header, IconButton, LoadingView, MaterialCommunityIcons, S
 import { EveningReminder } from "@/src/components/evening-reminder";
 import { HomeSummary } from "@/src/components/home-summary";
 import { openDrawer } from "@/src/components/app-drawer";
+import { lab, labReady, toggleReveal, useLab } from "@/src/lib/lab";
 import { useYear } from "@/src/lib/year";
 import { HomeYear } from "@/src/components/home-year";
 import { HomeDeadlines } from "@/src/components/home-deadlines";
@@ -37,6 +38,10 @@ export default function DashboardScreen() {
   );
 }
 
+let started = false;
+const START: Record<string, string> = { lavori: "/lavori", officina: "/magazzino?w=officina", furgone: "/magazzino?w=furgone", ai: "/ai", eobd: "/eobd" };
+const FAB_TO: Record<string, string> = { lavoro: "/lavoro/nuova", magazzino: "/magazzino?w=officina", ai: "/ai", eobd: "/eobd", incasso: "/cassa" };
+
 function Dashboard() {
   const styles = useStyles();
   const { colors } = useTheme();
@@ -47,6 +52,17 @@ function Dashboard() {
   const [brandOpen, setBrandOpen] = useState(false);
   const [fuelOpen, setFuelOpen] = useState(false);
   const year = useYear();
+  const l = useLab();
+  // schermata iniziale scelta nel Lab: solo alla prima apertura dell'app
+  useEffect(() => {
+    if (started) return;
+    started = true;
+    void labReady.then(() => {
+      const to = START[String(lab("start"))];
+      if (lab("start") === "drawer") openDrawer();
+      else if (to) router.push(to as never);
+    });
+  }, [router]);
 
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api.get<DashboardStats>("/api/stats/dashboard") });
   const vehiclesQ = useQuery({ queryKey: ["vehicles"], queryFn: () => api.get<Vehicle[]>("/api/vehicles") });
@@ -84,7 +100,7 @@ function Dashboard() {
         leading={<ShopLogo uri={logoUrl} size={48} />}
         onTitlePress={user?.role === "admin" ? () => setBrandOpen(true) : undefined}
         subtitle={user ? `${user.name && user.name !== "Titolare" ? `${user.name} · ` : ""}${user.role === "admin" ? "Titolare" : "Meccanico"}` : undefined}
-        right={<IconButton icon="cog" onPress={() => router.push("/impostazioni")} testID="impostazioni-button" tone="brand" />}
+        right={<View style={{ flexDirection: "row" }}>{l.privacy ? <IconButton icon="eye-outline" onPress={toggleReveal} testID="privacy-eye" /> : null}<IconButton icon="cog" onPress={() => router.push("/impostazioni")} testID="impostazioni-button" tone="brand" /></View>}
       />
       {q.isLoading ? (
         <LoadingView label="Caricamento officina…" />
@@ -126,7 +142,7 @@ function Dashboard() {
             <BigAction icon="wallet-outline" label="Cassa e portafogli" onPress={() => router.push("/cassa")} testID="quick-cassa" badge={cashBadge} />
             <BigAction icon="clipboard-check-outline" label="Inventario furgone" onPress={() => (van ? router.push(`/inventario/${van.id}`) : openVan())} testID="quick-inventario" />
             <BigAction icon="file-document-outline" label="Carica fattura" onPress={() => router.push("/importa-fattura")} testID="quick-fattura" />
-            <BigAction icon="check-decagram-outline" label="Controllo archivio" onPress={() => router.push("/controllo")} testID="quick-controllo" badge={issuesQ.data} />
+            {l.homeCheckOnlyIssues && !issuesQ.data ? null : <BigAction icon="check-decagram-outline" label="Controllo archivio" onPress={() => router.push("/controllo")} testID="quick-controllo" badge={issuesQ.data} />}
           </View>
 
           <HomeDeadlines />
@@ -227,7 +243,7 @@ function Dashboard() {
 
           {/* Numeri dell'anno e sintesi: in fondo, dopo le azioni di tutti i giorni */}
           <HomeSummary year={year} oggi={stats.lavori_oggi ?? 0} sospesi={sospesi.length} scorte={stats.scorte_basse_count ?? 0} />
-          <HomeYear />
+          {l.homeCash ? <HomeYear /> : null}
 
           {/* Tutte le altre sezioni sono nel menu laterale */}
           <Pressable onPress={openDrawer} testID="home-altre-sezioni" style={styles.moreToggle}>
@@ -237,6 +253,11 @@ function Dashboard() {
         </ScrollView>
       )}
       <VoiceFab bottom={bottomChrome + 16} />
+      {l.fab ? (
+        <Pressable onPress={() => router.push(FAB_TO[String(l.fabAction)] as never)} testID="home-fab" style={[styles.fab, { backgroundColor: colors.brandPrimary, bottom: bottomChrome + 16 }]}>
+          <MaterialCommunityIcons name="plus" size={30} color={colors.onBrandPrimary} />
+        </Pressable>
+      ) : null}
       <BrandSheet visible={brandOpen} onClose={() => setBrandOpen(false)} />
       {van ? <FuelSheet vehicleId={van.id} visible={fuelOpen} onClose={() => setFuelOpen(false)} onHistory={() => { setFuelOpen(false); router.push(`/gasolio/${van.id}`); }} /> : null}
     </View>
@@ -272,6 +293,7 @@ const useStyles = makeStyles((colors) => ({
   bigAction: { flexBasis: "45%", flexGrow: 1, alignItems: "center", justifyContent: "center", paddingVertical: spacing.lg, gap: spacing.sm, minHeight: 104 },
   bigLabel: { fontFamily: fonts.displaySemi, fontSize: fontSizes.lg, color: colors.onSurface, textAlign: "center" },
   moreToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 48 },
+  fab: { position: "absolute", right: 16, width: 60, height: 60, borderRadius: 30, alignItems: "center", justifyContent: "center", elevation: 6 },
   listGap: { gap: spacing.sm },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
   rowLeft: { flexDirection: "row", alignItems: "center", gap: spacing.md, flex: 1 },

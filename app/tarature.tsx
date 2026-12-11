@@ -15,6 +15,7 @@ import { shareAuthedFile } from "@/src/lib/share-file";
 import { safeBack } from "@/src/navigation";
 import { uploadForm } from "@/src/utils/upload";
 import { Button, Chip, ChipRow, ConfirmDialog, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView, MaterialCommunityIcons, Screen } from "@/src/components/ui";
+import { KeepAwake } from "@/src/components/keep-awake";
 import { TechArchive } from "@/src/components/tech-archive";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
@@ -93,6 +94,7 @@ function Tarature() {
 
   return (
     <Screen testID="tarature-screen">
+      <KeepAwake />
       <Header title="Tarature" subtitle={tab !== "correnti" ? (tab === "storiche" ? "Tarature storiche da slide e documenti" : "Teoria e documenti pompe / iniettori") : search.trim() ? `${filtered.length} di ${q.data?.length ?? 0} tabelle` : `${q.data?.length ?? 0} tabelle · ordinate per codice pompa`} onBack={() => safeBack(router)} />
       <ChipRow>
         <Chip label="Correnti" selected={tab === "correnti"} onPress={() => setTab("correnti")} testID="tarature-tab-correnti" />
