@@ -33,7 +33,7 @@ import { JobCalibrationSection, JobInvoiceSection, JobPartsSection, VatBreakdown
 import { makeStyles, spacing, fontSizes, radius, useTheme } from "@/src/theme";
 
 const WORK_TYPES = ["pompa", "iniettori", "iniettore_pompa", "turbo", "manutenzione", "altro"];
-const PRIORITIES = ["normale", "alta", "urgente"];
+const PRIORITIES = ["urgente", "alta", "normale", "bassa"];
 const STATUSES = ["da_fare", "in_corso", "in_sospeso", "collaudo", "completato", "consegnato"];
 
 interface JobFormState {

@@ -18,7 +18,7 @@ import { streamAiChat, type AiMessage } from "@/src/lib/ai-stream";
 import { createThread, decideActions, deleteMemory, deleteThread, getMessages, listMemory, listThreads } from "@/src/lib/gemini";
 import { useDictation } from "@/src/lib/use-dictation";
 import { AiMarkdown } from "@/src/components/ai-markdown";
-import { Button, ConfirmDialog, Header, IconButton, MaterialCommunityIcons } from "@/src/components/ui";
+import { Button, Chip, ConfirmDialog, Header, IconButton, MaterialCommunityIcons } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -347,6 +347,13 @@ function AiTab() {
             <>
               <AiMarkdown text={item.content} />
               {item.pending && status ? <Text style={styles.statusText}>{status}</Text> : null}
+              {item.choices?.length && !item.pending && item.id === msgs[msgs.length - 1]?.id ? (
+                <View style={styles.choices} testID="ai-choices">
+                  {item.choices.map((c) => (
+                    <Chip key={c} label={c} selected={false} onPress={() => void send(c)} testID={`ai-choice-${c}`} />
+                  ))}
+                </View>
+              ) : null}
               {item.actions?.length ? (
                 <View style={[styles.actionsCard, { borderColor: item.actions_status === "pending" ? colors.brandPrimary : colors.border }]} testID="ai-actions-card">
                   <Text style={styles.actionsTitle}>
@@ -661,4 +668,5 @@ const useStyles = makeStyles((colors) => ({
   sheetTitle: { color: colors.onSurface, fontFamily: fonts.displayBold, fontSize: fontSizes.lg },
   threadRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, borderBottomWidth: 1 },
   threadTitle: { color: colors.onSurface, fontSize: fontSizes.base, fontWeight: "600" },
+  choices: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 },
 }));

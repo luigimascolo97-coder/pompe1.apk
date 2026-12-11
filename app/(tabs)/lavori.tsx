@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
@@ -11,6 +11,7 @@ import type { Job } from "@/src/lib/types";
 import { VoiceFab } from "@/src/components/voice-fab";
 import { usesNativeTabs } from "@/src/navigation";
 import { SyncBanner } from "@/src/components/sync-banner";
+import { useToast } from "@/src/components/toast";
 import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, Header, IconButton, Input, LoadingView } from "@/src/components/ui";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -23,6 +24,15 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "completato", label: "Completati" },
   { value: "consegnato", label: "Consegnati" },
 ];
+
+// priorità rapida in lista: Urgente / Media / Bassa ("alta" delle versioni precedenti resta valida)
+const PRIORITIES = [
+  { value: "urgente", label: "Urgente", tone: "error" as const },
+  { value: "normale", label: "Media", tone: "neutral" as const },
+  { value: "bassa", label: "Bassa", tone: "info" as const },
+];
+const PRIO_RANK: Record<string, number> = { urgente: 0, alta: 1, normale: 2, bassa: 3 };
+const prioOf = (p?: string) => PRIORITIES.find((x) => x.value === p) ?? (p === "alta" ? { value: "alta", label: "Alta", tone: "warning" as const } : PRIORITIES[1]);
 
 const STATUS_TONES: Record<string, "neutral" | "info" | "warning" | "success" | "brand"> = {
   da_fare: "neutral",
@@ -50,6 +60,20 @@ function Lavori() {
 
   const [status, setStatus] = useState("tutti");
   const [search, setSearch] = useState("");
+  const [urgentFirst, setUrgentFirst] = useState(false);
+  const qc = useQueryClient();
+  const toast = useToast();
+  // salva subito la priorità senza aprire la scheda (aggiornamento immediato in lista)
+  const setPriority = async (job: Job, priority: string) => {
+    qc.setQueryData<Job[]>(["jobs"], (old) => (old ?? []).map((j) => (j.id === job.id ? { ...j, priority } : j)));
+    try {
+      await api.patch(`/api/jobs/${job.id}`, { priority });
+      toast.show(`Priorità: ${prioOf(priority).label}`);
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "Priorità non salvata", "error");
+    }
+    void qc.invalidateQueries({ queryKey: ["jobs"] });
+  };
 
   const q = useQuery({ queryKey: ["jobs"], queryFn: () => api.get<Job[]>("/api/jobs") });
 
@@ -60,8 +84,9 @@ function Lavori() {
     if (s) {
       list = list.filter((j) => [j.customer_name, j.vehicle, j.plate, j.description].some((f) => (f ?? "").toLowerCase().includes(s)));
     }
+    if (urgentFirst) list = [...list].sort((a, b) => (PRIO_RANK[a.priority] ?? 2) - (PRIO_RANK[b.priority] ?? 2));
     return list;
-  }, [q.data, status, search]);
+  }, [q.data, status, search, urgentFirst]);
 
   const activeCount = (q.data ?? []).filter((j) => ["da_fare", "in_corso", "in_sospeso", "collaudo"].includes(j.status)).length;
 
@@ -89,6 +114,7 @@ function Lavori() {
           />
         </View>
         <ChipRow testID="lavori-filter-chips">
+          <Chip label="Urgenti prima" selected={urgentFirst} onPress={() => setUrgentFirst((v) => !v)} testID="lavori-sort-urgent" />
           {STATUS_FILTERS.map((f) => (
             <Chip key={f.value} label={f.label} selected={status === f.value} onPress={() => setStatus(f.value)} testID={`lavori-filter-${f.value}`} />
           ))}
@@ -104,7 +130,7 @@ function Lavori() {
             keyExtractor={(item) => item.id}
             contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: 130 + bottomChrome }}
             refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor={colors.brandPrimary} />}
-            renderItem={({ item }) => <JobCard job={item} onPress={() => router.push(`/lavoro/${item.id}`)} />}
+            renderItem={({ item }) => <JobCard job={item} onPress={() => router.push(`/lavoro/${item.id}`)} onPriority={(p) => void setPriority(item, p)} />}
             ListHeaderComponent={<SyncBanner />}
             ListEmptyComponent={
               <EmptyState
@@ -127,8 +153,10 @@ function Lavori() {
   );
 }
 
-export function JobCard({ job, onPress }: { job: Job; onPress: () => void }) {
+export function JobCard({ job, onPress, onPriority }: { job: Job; onPress: () => void; onPriority?: (p: string) => void }) {
   const styles = useStyles();
+  const [picking, setPicking] = useState(false);
+  const prio = prioOf(job.priority);
   return (
     <Pressable
       testID={`job-card-${job.id}`}
@@ -139,7 +167,11 @@ export function JobCard({ job, onPress }: { job: Job; onPress: () => void }) {
       <View style={styles.rowBetween}>
         <View style={{ flex: 1, gap: 2 }}>
           <View style={styles.rowLeft}>
-            {job.priority === "urgente" ? <Badge label="URGENTE" tone="error" /> : job.priority === "alta" ? <Badge label="ALTA" tone="warning" /> : null}
+            {onPriority ? (
+              <Pressable onPress={() => setPicking((v) => !v)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Priorità ${prio.label}, tocca per cambiare`} testID={`job-priority-${job.id}`}>
+                <Badge label={`${prio.label} ▾`} tone={prio.tone} />
+              </Pressable>
+            ) : job.priority === "urgente" ? <Badge label="URGENTE" tone="error" /> : job.priority === "alta" ? <Badge label="ALTA" tone="warning" /> : null}
             {(job as Job & { pending?: boolean }).pending ? <Badge label="Da inviare" tone="warning" testID={`job-pending-${job.id}`} /> : null}
             <Text style={styles.customer}>{job.customer_name}</Text>
           </View>
@@ -154,6 +186,13 @@ export function JobCard({ job, onPress }: { job: Job; onPress: () => void }) {
           {job.price > 0 ? <Text style={styles.price}>{eur(job.price)}</Text> : null}
         </View>
       </View>
+      {picking && onPriority ? (
+        <View style={styles.prioRow} testID={`job-priority-picker-${job.id}`}>
+          {PRIORITIES.map((p) => (
+            <Chip key={p.value} label={p.label} selected={(job.priority || "normale") === p.value} onPress={() => { setPicking(false); if (p.value !== job.priority) onPriority(p.value); }} testID={`job-priority-${p.value}-${job.id}`} />
+          ))}
+        </View>
+      ) : null}
       {job.description ? <Text style={styles.desc} numberOfLines={1}>{job.description}</Text> : null}
     </Pressable>
   );
@@ -176,5 +215,6 @@ const useStyles = makeStyles((colors) => ({
   sub: { color: colors.muted, fontSize: fontSizes.sm },
   desc: { color: colors.onSurfaceSecondary, fontSize: fontSizes.sm, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: spacing.sm },
   rightCol: { alignItems: "flex-end", gap: 6 },
+  prioRow: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
   price: { color: colors.brandPrimary, fontFamily: fonts.displayBold, fontSize: fontSizes.lg },
 }));

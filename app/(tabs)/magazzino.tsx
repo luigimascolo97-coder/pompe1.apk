@@ -13,7 +13,7 @@ import { TransferSheet } from "@/src/components/transfer-sheet";
 import { useRestockCount } from "@/src/components/restock-card";
 import { VoiceFab } from "@/src/components/voice-fab";
 import { usesNativeTabs } from "@/src/navigation";
-import { Badge, Chip, ChipRow, EmptyState, ErrorBanner, FAB, IconButton, Input, LoadingView, MaterialCommunityIcons, MiniBar, SelectSheet } from "@/src/components/ui";
+import { Badge, Button, Chip, ChipRow, EmptyState, ErrorBanner, FAB, IconButton, Input, LoadingView, MaterialCommunityIcons, MiniBar, SelectSheet } from "@/src/components/ui";
 import { PartPhotoButton } from "@/src/components/part-photo";
 import { setPrefs, usePrefs } from "@/src/lib/prefs";
 import { useToast } from "@/src/components/toast";
@@ -111,12 +111,10 @@ function Magazzino() {
         { value: `/movimenti?w=${warehouse}`, label: "Movimenti", sub: "Storico carichi e scarichi" },
       ]
     : [
-        { value: "/ordini", label: "Ordine fornitori", sub: "Prepara l'ordine su WhatsApp" },
-        { value: "/scansiona?warehouse=officina", label: "Scansiona", sub: "Carica merce da foto o bolla" },
-        { value: "/listino", label: "Listino fornitore", sub: "Prezzi e listino online" },
-        { value: "/fornitori", label: "Fornitori", sub: "Contatti e acquisti" },
-        { value: "/margini", label: "Margini", sub: "Guadagno sui ricambi" },
-        { value: "/movimenti?w=officina", label: "Movimenti", sub: "Storico carichi e scarichi" },
+        { value: "/scansiona?warehouse=officina", label: "Scansiona", sub: "Carica merce da foto o bolla (solo Officina)" },
+        { value: "/movimenti?w=officina", label: "Movimenti", sub: "Carichi, scarichi e trasferimenti Officina → Furgone" },
+        { value: "/scorte", label: "Ordini / Scorte", sub: "Scorte basse e ordine fornitori su WhatsApp" },
+        { value: "/fornitori", label: "Fornitori e listini", sub: "Anagrafica condivisa con Entrate e Uscite" },
       ];
 
   const restock = useMutation({
@@ -344,6 +342,7 @@ function PartCard({ part, view, onPress, onRestock, onUse, onMove }: { part: Par
             {low ? (part.quantity <= 0 ? " · ESAURITO" : " · SOTTO SCORTA") : ""}
           </Text>
         </Pressable>
+        {part.vehicle_id ? null : <IconButton icon="van-utility" onPress={onMove} testID={`part-tovan-${part.id}`} />}
         <IconButton icon="minus-circle" onPress={onUse} testID={`part-use-${part.id}`} />
         <Text style={[styles.compactQty, { color: low ? colors.error : colors.onSurface }]} testID={`part-qty-${part.id}`}>{part.quantity}</Text>
         <IconButton icon="plus-circle" onPress={onRestock} testID={`part-restock-${part.id}`} tone="brand" />
@@ -381,7 +380,11 @@ function PartCard({ part, view, onPress, onRestock, onUse, onMove }: { part: Par
         <Text style={styles.price}>{part.sale_price > 0 ? eur(part.sale_price) : "—"}</Text>
         <View style={styles.actions}>
           <IconButton icon="pencil" onPress={onPress} testID={`part-edit-${part.id}`} />
-          <IconButton icon="swap-horizontal" onPress={onMove} testID={`part-transfer-${part.id}`} />
+          {part.vehicle_id ? (
+            <IconButton icon="swap-horizontal" onPress={onMove} testID={`part-transfer-${part.id}`} />
+          ) : (
+            <Button label="→ Furgone" size="sm" variant="secondary" onPress={onMove} disabled={part.quantity <= 0} testID={`part-tovan-${part.id}`} />
+          )}
           <IconButton icon="minus-circle" onPress={onUse} testID={`part-use-${part.id}`} />
           <IconButton icon="plus-circle" onPress={onRestock} testID={`part-restock-${part.id}`} tone="brand" />
         </View>

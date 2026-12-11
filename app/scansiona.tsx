@@ -12,6 +12,7 @@ import { api } from "@/src/lib/api";
 import { authHeaders, readError } from "@/src/lib/files";
 import { eur, fmtDate, parseImporto } from "@/src/lib/format";
 import { uploadForm } from "@/src/utils/upload";
+import { LoadedToVan } from "@/src/components/loaded-to-van";
 import { safeBack } from "@/src/navigation";
 import { PriceSuggestionDialog, type PriceSuggestion } from "@/src/components/price-suggestion";
 import { Badge, Button, Card, Chip, Header, Input, MaterialCommunityIcons, Screen } from "@/src/components/ui";
@@ -168,7 +169,7 @@ function Scansiona() {
 
   const apply = useMutation({
     mutationFn: () =>
-      api.post<{ updated: number; created: number; price_suggestions: PriceSuggestion[] }>("/api/parts/scan/apply", {
+      api.post<{ updated: number; created: number; price_suggestions: PriceSuggestion[]; loaded?: { id: string; name: string; quantity: number }[] }>("/api/parts/scan/apply", {
         vehicle_id: null,
         supplier: supplier.trim(),
         scanned_supplier: scan?.supplier ?? "",
@@ -193,6 +194,7 @@ function Scansiona() {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       toast.show(`Magazzino aggiornato: ${r.updated} aggiornati, ${r.created} nuovi`);
       if (r.price_suggestions.length) setSuggestions(r.price_suggestions);
+      else if (r.loaded?.length) setLoaded(r.loaded);
       else safeBack(router);
     },
     onError: (e) => setError(e instanceof Error ? e.message : "Errore"),
@@ -209,6 +211,7 @@ function Scansiona() {
   };
 
   const destName = "Officina";
+  const [loaded, setLoaded] = useState<{ id: string; name: string; quantity: number }[] | null>(null);
 
   return (
     <Screen testID="scan-screen">
@@ -381,6 +384,7 @@ function Scansiona() {
           </View>
         </View>
       </Modal>
+      <LoadedToVan items={loaded} onClose={() => { setLoaded(null); safeBack(router); }} />
     </Screen>
   );
 }

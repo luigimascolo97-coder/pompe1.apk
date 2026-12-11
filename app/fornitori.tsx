@@ -138,8 +138,9 @@ function Fornitori() {
     <Screen testID="fornitori-screen">
       <Header
         title="Fornitori"
-        subtitle={`${list.length} ${list.length === 1 ? "fornitore" : "fornitori"}`}
+        subtitle={`${list.length} ${list.length === 1 ? "fornitore" : "fornitori"} · ricambisti, ferramenta, utenze e servizi`}
         onBack={() => safeBack(router)}
+        right={<Button label="Listino" icon="book-open-variant" size="sm" variant="secondary" onPress={() => router.push("/listino")} testID="fornitori-listino" />}
       />
       {q.isLoading ? (
         <LoadingView />

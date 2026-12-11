@@ -20,6 +20,7 @@ import { usesNativeTabs } from "@/src/navigation";
 import { Badge, Card, Header, IconButton, LoadingView, MaterialCommunityIcons, SectionTitle } from "@/src/components/ui";
 import { EveningReminder } from "@/src/components/evening-reminder";
 import { HomeSummary } from "@/src/components/home-summary";
+import { countIssues } from "@/src/local/quality";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
 const EMPTY_STATS = { inventario_furgone: [], scorte_basse: [], scorte_basse_count: 0, prossimi_lavori: [], lavori_sospesi: [], lavori_oggi: 0 } as unknown as DashboardStats;
@@ -45,6 +46,7 @@ function Dashboard() {
 
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api.get<DashboardStats>("/api/stats/dashboard") });
   const vehiclesQ = useQuery({ queryKey: ["vehicles"], queryFn: () => api.get<Vehicle[]>("/api/vehicles") });
+  const issuesQ = useQuery({ queryKey: ["archive-check-count"], queryFn: countIssues, staleTime: 60_000 });
   const van = vehiclesQ.data?.[0];
   const vanPartsQ = useQuery({
     queryKey: ["parts", "van", van?.id],
@@ -120,7 +122,8 @@ function Dashboard() {
             <BigAction icon="wallet-outline" label="Cassa e portafogli" onPress={() => router.push("/cassa")} testID="quick-cassa" badge={cashBadge} />
             <BigAction icon="clipboard-check-outline" label="Inventario furgone" onPress={() => (van ? router.push(`/inventario/${van.id}`) : openVan())} testID="quick-inventario" />
             <BigAction icon="file-document-outline" label="Carica fattura" onPress={() => router.push("/importa-fattura")} testID="quick-fattura" />
-            <BigAction icon="check-decagram-outline" label="Controllo archivio" onPress={() => router.push("/controllo")} testID="quick-controllo" />
+            <BigAction icon="check-decagram-outline" label="Controllo archivio" onPress={() => router.push("/controllo")} testID="quick-controllo" badge={issuesQ.data} />
+            <BigAction icon="swap-vertical-bold" label="Entrate e Uscite" onPress={() => router.push("/entrate-uscite")} testID="quick-entrate-uscite" />
           </View>
 
           {/* Lavori in sospeso */}
@@ -226,6 +229,7 @@ function Dashboard() {
             <View style={styles.quickRow} testID="home-altre-grid">
               <QuickAction icon="wrench-outline" label="Lavoro officina" onPress={() => router.push("/lavoro/nuova")} testID="quick-nuovo-lavoro" />
               <QuickAction icon="warehouse" label="Magazzino officina" onPress={() => router.push(`/magazzino?w=officina&t=${Date.now()}`)} testID="quick-officina" />
+              <QuickAction icon="chart-box-outline" label="Grafici AI" onPress={() => router.push("/grafici")} testID="quick-grafici" />
               <QuickAction icon="chart-bar" label="Piano spese" onPress={() => router.push("/piano-spese")} testID="quick-piano-spese" />
               <QuickAction icon="receipt" label="Fatture" onPress={() => router.push("/fatture")} testID="quick-fatture" />
               <QuickAction icon="package-variant" label="Ricambio" onPress={() => router.push("/ricambio/nuova")} testID="quick-nuovo-ricambio" />

@@ -114,7 +114,7 @@ function Cassa() {
   const d = q.data;
   return (
     <View style={styles.screen} testID="cassa-screen">
-      <Header title="Cassa e portafogli" subtitle="Piccole spese, incassi e conti della sera" onBack={() => safeBack(router)} right={<IconButton icon="tune-variant" onPress={() => setOpening({ p: d ? String(d.portafoglio) : "", c: d ? String(d.cassa) : "" })} testID="cassa-opening-button" />} />
+      <Header title="Cassa e portafogli" subtitle="Piccole spese, incassi e conti della sera" onBack={() => safeBack(router)} right={<View style={{ flexDirection: "row" }}><IconButton icon="swap-vertical-bold" onPress={() => router.push("/entrate-uscite")} testID="cassa-entrate-uscite" /><IconButton icon="tune-variant" onPress={() => setOpening({ p: d ? String(d.portafoglio) : "", c: d ? String(d.cassa) : "" })} testID="cassa-opening-button" /></View>} />
       {q.isLoading ? (
         <LoadingView />
       ) : !d ? (
