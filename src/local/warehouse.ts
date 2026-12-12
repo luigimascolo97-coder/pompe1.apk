@@ -226,6 +226,15 @@ export async function localVans() {
   return d.vans.map((v) => ({ kind: "furgone", km: null, renewals: [], ...(det.get(v.id) ?? {}), id: v.id, name: v.name, plate: v.plate ?? "" }));
 }
 
+// scorte basse per la Home, dal magazzino sul telefono (stessa regola e stessa forma del riepilogo del server)
+export async function localLowStock() {
+  const low = (await db()).parts.filter((p) => !p.deleted_at && p.quantity <= (p.min_stock || 0)).sort((a, b) => a.quantity - (a.min_stock || 0) - (b.quantity - (b.min_stock || 0)));
+  return {
+    scorte_basse_count: low.length,
+    scorte_basse: low.slice(0, 5).map((p) => ({ id: p.id, name: p.name + (p.vehicle_id ? " (furgone)" : ""), code: p.code, category: p.category, quantity: p.quantity, min_stock: p.min_stock })),
+  };
+}
+
 // restituisce undefined se l'endpoint non è del magazzino (va al server)
 export async function handleLocal(method: string, path: string, body: Record<string, unknown> | null, user: User): Promise<unknown> {
   const [p, qs] = path.split("?");

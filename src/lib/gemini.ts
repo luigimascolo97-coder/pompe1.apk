@@ -185,7 +185,7 @@ export async function chatLocal(threadId: string, text: string, input: InFile | 
     parts.push({ inline_data: { mime_type: f.mimeType || "image/jpeg", data: await fileBase64(f.uri) } });
   }
   parts.push({ text: (text || (isDoc ? "Leggi questo documento" : many ? "Guarda queste foto" : "Guarda questa foto")) + hint });
-  const data = await buildDataContext();
+  const data = await buildDataContext(text);
   const system = `${SYSTEM}${aiStyleNote()}${mem ? `\nCose da ricordare sull'officina:\n${mem}` : ""}\n${ACTIONS_PROMPT}\nDATI DEL TELEFONO:\n${data}`;
   const full = await geminiGenerate([...history, { role: "user", parts }], system, signal);
   const split = splitActions(full);

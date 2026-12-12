@@ -5,7 +5,8 @@ import * as L from "@/src/local/warehouse";
 import { localEnabled } from "@/src/local/store";
 import * as O from "@/src/local/outbox";
 import { findFaultsLocal, syncFaultMemory } from "@/src/local/faults";
-import { deleteVehicleLocal, getVehicleLocal, saveVehicleLocal, withLocalVehicles } from "@/src/local/fleet";
+import { addRenewalLocal, deleteVehicleLocal, pendingVehiclePatch, rememberServerVehicle, saveVehicleLocal, serviceDoneLocal, viewVehicle, withLocalVehicles } from "@/src/local/fleet";
+import { queryClient } from "@/src/query-client";
 import { cashAfterServer, calsWithServer, handleOffline, isOfflineRoute, OfflineError, wasteWithServer } from "@/src/local/offline-calc";
 
 const API = process.env.EXPO_PUBLIC_BACKEND_URL;
@@ -116,43 +117,82 @@ async function request<T>(rawPath: string, rawInit: RequestInit = {}): Promise<T
       throw e;
     }
   }
-  // flotta: aggiunta e modifica veicoli sempre possibili (senza server restano sul telefono)
-  const vm = path.match(/^\/api\/vehicles(?:\/([^/?]+))?$/);
-  if (vm && vm[1] !== "costs" && (method === "POST" && !vm[1] || method === "PATCH" && vm[1])) {
-    if (API && !vm[1]?.startsWith("veh_")) {
+  // flotta: ogni modifica (dati, targa, km, tagliando, rinnovi, scadenze) è sempre possibile; senza server resta sul telefono e non viene più sovrascritta
+  const vm = path.match(/^\/api\/vehicles(?:\/([^/?]+))?(?:\/(service|renewals))?$/);
+  if (vm && vm[1] !== "costs") {
+    const vid = vm[1];
+    const sub = vm[2];
+    const useServer = !!API && !vid?.startsWith("veh_");
+    const soft = (e: unknown) => unreachable(e) || (e instanceof ApiError && e.status === 404);
+    // modifiche fatte sul telefono mentre il server non rispondeva: le riallineo prima di ogni altra operazione
+    const pushEdits = async (): Promise<boolean> => {
+      const pending = vid ? await pendingVehiclePatch(vid) : null;
+      if (!pending) return true;
       try {
-        const r = await requestNow<Record<string, unknown>>(path, init, method);
-        if (r?.id) await saveVehicleLocal(String(r.id), { ...r, ...(bodyObj()?.vehicle_type ? { vehicle_type: bodyObj()!.vehicle_type } : {}) }, true);
-        return r as T;
+        const r = await serverRequest<Record<string, unknown>>(`/api/vehicles/${vid}`, { method: "PATCH", body: JSON.stringify(pending) });
+        await saveVehicleLocal(vid!, r, true);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (method === "GET" && !vid) {
+      let base: Record<string, unknown>[];
+      try {
+        base = await requestNow<Record<string, unknown>[]>(path, init, method);
+      } catch {
+        base = (await L.localVans()) as unknown as Record<string, unknown>[];
+      }
+      return (await withLocalVehicles(Array.isArray(base) ? base : [])) as T;
+    }
+    if (method === "GET" && vid && !sub) {
+      let server: Record<string, unknown> | null = null;
+      let err: unknown = null;
+      if (useServer) {
+        try {
+          await pushEdits();
+          server = await serverRequest<Record<string, unknown>>(path, init);
+          await rememberServerVehicle(server);
+        } catch (e) {
+          err = e;
+        }
+      }
+      const v = await viewVehicle(vid, server);
+      if (v) return v as T;
+      throw err && !unreachable(err) ? err : new ApiError("Veicolo non trovato", 404);
+    }
+    if ((method === "POST" && (!vid || sub)) || (method === "PATCH" && vid && !sub)) {
+      const body = bodyObj() ?? {};
+      if (useServer && (await pushEdits())) {
+        try {
+          const r = await requestNow<Record<string, unknown>>(path, init, method);
+          if (r?.id) return (await saveVehicleLocal(String(r.id), { ...r, ...(body.vehicle_type ? { vehicle_type: body.vehicle_type } : {}) }, true)) as T;
+          return r as T;
+        } catch (e) {
+          if (!soft(e)) throw e;
+        }
+      }
+      try {
+        if (sub === "service") return (await serviceDoneLocal(vid!, Number(body.km))) as T;
+        if (sub === "renewals") return (await addRenewalLocal(vid!, body)) as T;
+        return (await saveVehicleLocal(vid ?? null, body)) as T;
       } catch (e) {
-        if (!(unreachable(e) || (e instanceof ApiError && e.status === 404))) throw e;
+        throw new ApiError(e instanceof Error ? e.message : "Errore di salvataggio", 400);
       }
     }
-    return (await saveVehicleLocal(vm[1] ?? null, bodyObj() ?? {})) as T;
-  }
-  if (vm?.[1]?.startsWith("veh_") && method === "DELETE") return (await deleteVehicleLocal(vm[1])) as T;
-  if (vm && !vm[1] && method === "GET") {
-    let base: Record<string, unknown>[];
-    try {
-      base = await requestNow<Record<string, unknown>[]>(path, init, method);
-    } catch {
-      base = (await L.localVans()) as unknown as Record<string, unknown>[];
-    }
-    return (await withLocalVehicles(base)) as T;
-  }
-  if (vm?.[1] && vm[1] !== "costs" && method === "GET" && (!API || vm[1].startsWith("veh_"))) {
-    const v = await getVehicleLocal(vm[1]);
-    if (v) return v as T;
-  }
-  if (vm?.[1] && vm[1] !== "costs" && method === "GET" && API) {
-    try {
-      const r = await requestNow<Record<string, unknown>>(path, init, method);
-      const loc = await getVehicleLocal(vm[1]);
-      return (loc?.vehicle_type && r ? { ...r, vehicle_type: loc.vehicle_type } : r) as T;
-    } catch (e) {
-      const loc = unreachable(e) ? await getVehicleLocal(vm[1]) : null;
-      if (loc) return loc as T;
-      throw e;
+    if (method === "DELETE" && vid && !sub) {
+      if (useServer) {
+        try {
+          await requestNow<unknown>(path, init, method);
+        } catch (e) {
+          if (!soft(e)) throw e;
+        }
+      }
+      try {
+        return (await deleteVehicleLocal(vid)) as T;
+      } catch (e) {
+        throw new ApiError(e instanceof Error ? e.message : "Errore", 400);
+      }
     }
   }
   // nessun server configurato: lavori, clienti, fatture e spese vivono solo sul telefono (salvataggio definitivo, niente coda)
@@ -210,6 +250,10 @@ async function keepMerged(path: string, server: Record<string, unknown>[]) {
   return [...byId.values()];
 }
 
+async function lowStockOverlay() {
+  return (await localEnabled()) ? L.localLowStock() : {};
+}
+
 // server assente, spento o non configurato (senza chiave / errori del server): si lavora con i dati del telefono
 const unreachable = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.status === 401 || e.status >= 500);
 
@@ -238,6 +282,8 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
       }
       storage.setItem(`cache:${path}`, value as never).catch(() => {});
       O.rememberCache(path).catch(() => {});
+      // Home: le scorte basse si contano sul magazzino del telefono (quello che si aggiorna a ogni movimento)
+      if (path === "/api/stats/dashboard" && value && typeof value === "object") return { ...value, ...(await lowStockOverlay()) } as T;
     }
     return value;
   } catch (e) {
@@ -249,7 +295,7 @@ async function requestNow<T>(path: string, init: RequestInit, method: string): P
     // senza rete: per le letture uso l'ultima copia salvata sul telefono
     if (method === "GET" && unreachable(e)) {
       // Home e Lavori sul campo: i lavori in sospeso vengono dagli stessi lavori salvati visibili in "Lavori"
-      if (path === "/api/stats/dashboard") return (await O.offlineDashboard()) as T;
+      if (path === "/api/stats/dashboard") return { ...(await O.offlineDashboard()), ...(await lowStockOverlay()) } as T;
       const cached = (await storage.getItem(`cache:${path}`, null as never)) as T | null;
       if (cached !== null && cached !== undefined) {
         if (path === "/api/auth/me") {
@@ -306,10 +352,26 @@ export async function serverRequest<T>(path: string, init: RequestInit = {}): Pr
   return res.json() as Promise<T>;
 }
 
+// Home e "Sintesi operativa": dopo ogni scrittura riuscita i riepiloghi si ricalcolano subito (senza riavviare o cambiare schermata)
+const LIVE_KEYS = ["dashboard", "vehicle-costs-summary", "jobs", "flows", "cash", "vehicles", "archive-check-count", "calendar-events", "waste"];
+let liveTimer: ReturnType<typeof setTimeout> | null = null;
+export function refreshLive() {
+  if (liveTimer) clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => {
+    liveTimer = null;
+    void queryClient.invalidateQueries({ predicate: (q) => LIVE_KEYS.includes(String(q.queryKey[0])) || (q.queryKey[0] === "parts" && q.queryKey[1] === "van") });
+  }, 150);
+}
+const write = <T>(p: Promise<T>): Promise<T> =>
+  p.then((v) => {
+    refreshLive();
+    return v;
+  });
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
-  post: <T>(path: string, json: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(json) }),
-  put: <T>(path: string, json: unknown) => request<T>(path, { method: "PUT", body: JSON.stringify(json) }),
-  patch: <T>(path: string, json: unknown) => request<T>(path, { method: "PATCH", body: JSON.stringify(json) }),
-  delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+  post: <T>(path: string, json: unknown) => write(request<T>(path, { method: "POST", body: JSON.stringify(json) })),
+  put: <T>(path: string, json: unknown) => write(request<T>(path, { method: "PUT", body: JSON.stringify(json) })),
+  patch: <T>(path: string, json: unknown) => write(request<T>(path, { method: "PATCH", body: JSON.stringify(json) })),
+  delete: <T>(path: string) => write(request<T>(path, { method: "DELETE" })),
 };

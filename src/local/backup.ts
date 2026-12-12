@@ -12,7 +12,7 @@ import { exportTechFiles, importTechFiles, TECH_KEY, type TechDoc } from "@/src/
 const WH = "local_warehouse_db_v1";
 const AI_THREADS = "ai_threads_v1";
 // memoria e cronologia di Diesel AI + copia offline di olio e filtri
-export const LOCAL_KEYS = [...PHOTO_KEYS, AI_THREADS, "ai_memory_v1", "assistant_chat", "cache:/api/waste", "local_waste_v1", "local_cash_v1", "cars_v1", "eobd_history_v1", "lab_settings_v1", "lab_profiles_v1", "local_calibrations_v1", "equiv_groups_v1", "fleet_vehicles_v1", "techdocs_v1", "fault_memory_v1", "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
+export const LOCAL_KEYS = [...PHOTO_KEYS, AI_THREADS, "ai_memory_v1", "assistant_chat", "cache:/api/waste", "local_waste_v1", "local_cash_v1", "cars_v1", "eobd_history_v1", "lab_settings_v1", "lab_profiles_v1", "local_calibrations_v1", "equiv_groups_v1", "compare_tables_v1", "fleet_vehicles_v1", "techdocs_v1", "fault_memory_v1", "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
 
 export interface BackupFile {
   app: "dieseltech";

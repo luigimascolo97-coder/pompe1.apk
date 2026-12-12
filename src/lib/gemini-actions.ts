@@ -6,6 +6,7 @@ import { officinaMatch } from "@/src/local/warehouse";
 import { syncFaultMemory } from "@/src/local/faults";
 import { myTractors, upsertTractor } from "@/src/local/tractors";
 import { saveTech, techIndexForAi, TECH_CATEGORIES } from "@/src/local/techdocs";
+import { COMPARE_CATEGORIES, compareForAi, saveCompare } from "@/src/local/compare";
 import { CATEGORIES, classify, NO_WAREHOUSE, type Category } from "@/src/lib/finance";
 
 export interface AiAction {
@@ -34,7 +35,7 @@ async function safe<T>(p: Promise<T>, fallback: T): Promise<T> {
 }
 
 // --- dati del telefono passati a Gemini (compatti) ---
-export async function buildDataContext(): Promise<string> {
+export async function buildDataContext(question = ""): Promise<string> {
   const year = new Date().getFullYear();
   const [parts, suppliers, vehicles, jobs, customers, costs, expenses, invoices, faults, tractors] = await Promise.all([
     safe(api.get<Rec[]>("/api/parts?warehouse=officina"), []),
@@ -49,7 +50,10 @@ export async function buildDataContext(): Promise<string> {
     safe(myTractors(), []),
   ]);
   const tech = await safe(techIndexForAi(), [] as Record<string, unknown>[]);
+  // archivio comparazioni: per primo, così non viene mai tagliato; in testa le schede che citano i codici della domanda
+  const compare = await safe(compareForAi(question), { schede_totali: 0, schede_riportate: 0, schede: [] as Record<string, unknown>[] });
   const ctx = {
+    archivio_comparazioni: compare,
     magazzino_officina: (Array.isArray(parts) ? parts : []).slice(0, 400).map((p) => ({ id: p.id, nome: p.name, codice: p.code, qta: p.quantity, acquisto: p.purchase_price, vendita: p.sale_price, fornitore: p.supplier, min: p.min_stock })),
     fornitori: (Array.isArray(suppliers) ? suppliers : []).slice(0, 100).map((x) => ({ nome: x.name, tel: x.phone })),
     mezzi_flotta_furgoni: (Array.isArray(vehicles) ? vehicles : []).slice(0, 50).map((v) => ({ id: v.id, nome: v.name, targa: v.plate, marca: v.brand, modello: v.model, km: v.km, note: s(v.notes).slice(0, 200) })),
@@ -81,6 +85,11 @@ SE L'IMMAGINE È AMBIGUA, poco leggibile o con più destinazioni possibili, NON 
 TEORIA E TARATURE: per domande su pompe, iniettori e tarature usa "archivio_tecnico_tarature_e_teoria" e "guasti_e_soluzioni"; cita la scheda usata
 e dì chiaramente "non è presente nei file caricati" quando un dato non c'è (puoi aggiungere conoscenza generale, separandola).
 Foto di vecchie slide di taratura o pagine tecniche: proponi "nuova_scheda_tecnica"; tra le scelte rapide usa anche "Taratura storica / Teoria".
+COMPARAZIONI: per domande su codici, corrispondenze, equivalenze o applicazioni (pompanti, iniettori, polverizzatori, pompe, valvole) consulta PRIMA "archivio_comparazioni"
+e rispondi con quei dati dicendo "dall'archivio comparazioni" (codice, equivalenti, applicazioni, note, fonte). Se il codice o la corrispondenza richiesta NON è tra le schede
+scrivi chiaramente "non è presente nell'archivio comparazioni" e NON inventare equivalenti né applicazioni: un'eventuale indicazione generale va separata e segnata come "non verificata, da controllare".
+Se "schede_riportate" è minore di "schede_totali" e non trovi il codice, dì che l'archivio è più ampio e invita a cercarlo nella sezione Comparazioni.
+Foto o testo di una tabella di comparazione: proponi una "nuova_comparazione" per ogni riga leggibile (non completare a memoria i codici che non si leggono).
 GUASTI: se l'utente chiede di un difetto, codice centralina o mezzo, cerca prima in "guasti_e_soluzioni" e cita i casi già risolti (mezzo, difetto, soluzione).
 Quando leggi una fattura, un DDT, una nota o un testo con articoli, oppure quando l'utente ti chiede di aggiungere/modificare dati,
 NON dire mai che hai salvato qualcosa: tu proponi soltanto, l'utente conferma con un tasto. Aggiungi alla FINE della risposta un unico blocco:
@@ -110,6 +119,7 @@ Tipi di azione e dati (usa gli id presenti nei dati quando modifichi):
 - "modifica_veicolo": {"vehicle_id","nome"?,"tipo"?,"targa"?,"marca"?,"modello"?,"km"?,"note"?,"scadenza_bollo"?,"scadenza_revisione"?,"scadenza_assicurazione"?}
 - "modifica_lavoro" accetta anche "da_fatturare" (true|false: solo promemoria, nessuna fattura emessa)
 NON proporre mai di creare o emettere fatture: si emettono solo su Aruba e si importano da Entrate/Uscite (puoi suggerire di segnare il lavoro "Da fatturare").
+- "nuova_comparazione": {"categoria" (${COMPARE_CATEGORIES.join(" | ")}),"marca"?,"codice","equivalenti":["Marca Codice"],"applicazioni":["mezzo / motore / pompa"],"note"?,"fonte"?} (scheda dell'archivio comparazioni, separato da magazzino e contabilità)
 - "nuova_scheda_tecnica": {"tipo":"storica|teoria","categoria" (${TECH_CATEGORIES.join(" | ")}),"titolo","codice_pompa"?,"marca"?,"anno"?,"valori"?,"testo"?,"allega_foto":true} (l'immagine inviata viene allegata)
 Ometti il blocco se non ci sono articoli né azioni. Non inventare id, prezzi o codici.`;
 
@@ -268,6 +278,11 @@ async function describe(type: string, d: Rec): Promise<AiAction | null> {
     }
     case "nuova_scheda_tecnica":
       return s(d.titolo) || s(d.codice_pompa) ? mk(`${s(d.tipo) === "teoria" ? "Documento teoria" : "Taratura storica"}: ${s(d.titolo) || s(d.codice_pompa)}${s(d.anno) ? ` (${s(d.anno)})` : ""}${s(d.valori) ? ` · ${s(d.valori).split("\n").length} valori` : ""}${d.allega_foto ? " · con foto" : ""}`) : null;
+    case "nuova_comparazione": {
+      const eq = Array.isArray(d.equivalenti) ? d.equivalenti.map(s).filter(Boolean) : [];
+      const ap = Array.isArray(d.applicazioni) ? d.applicazioni.map(s).filter(Boolean) : [];
+      return s(d.codice) ? mk(`Archivio comparazioni · ${s(d.categoria) || "Altro"}: ${s(d.marca) ? `${s(d.marca)} ` : ""}${s(d.codice)}${eq.length ? ` = ${eq.join(", ")}` : ""}${ap.length ? ` · applicazioni: ${ap.join(", ")}` : ""}`.slice(0, 400)) : null;
+    }
     case "nuovo_mezzo":
       return s(d.nome) ? mk(`Nuovo mezzo in archivio: ${s(d.nome)}${s(d.targa) ? ` (${s(d.targa)})` : ""}${s(d.pompa) ? ` · pompa ${s(d.pompa)}` : ""}`) : null;
     case "rifornimento": {
@@ -370,6 +385,9 @@ export async function runActions(actions: AiAction[]): Promise<{ id: string; ok:
         const cat = (TECH_CATEGORIES as readonly string[]).includes(s(d.categoria)) ? s(d.categoria) : s(d.tipo) === "teoria" ? "Pompe" : "Slide storiche";
         await saveTech({ kind: s(d.tipo) === "teoria" ? "teoria" : "storica", category: cat as (typeof TECH_CATEGORIES)[number], title: s(d.titolo), pump_code: s(d.codice_pompa), brand: s(d.marca), year: s(d.anno), values: s(d.valori), text: s(d.testo), files: img && d.allega_foto ? [{ ref: img, name: "foto.jpg", mime: "image/jpeg" }] : [] });
         message = "Scheda tecnica salvata";
+      } else if (a.type === "nuova_comparazione") {
+        await saveCompare({ category: s(d.categoria) as never, brand: s(d.marca), code: s(d.codice), equivalents: Array.isArray(d.equivalenti) ? d.equivalenti.map(s) : [], applications: Array.isArray(d.applicazioni) ? d.applicazioni.map(s) : [], notes: s(d.note), source: s(d.fonte) || "Da Diesel AI" });
+        message = "Scheda salvata nell'archivio comparazioni";
       } else if (a.type === "nuovo_mezzo") {
         await upsertTractor({ name: s(d.nome), plate: s(d.targa), pump: s(d.pompa), notes: "Da Diesel AI" });
         message = "Mezzo in archivio";
