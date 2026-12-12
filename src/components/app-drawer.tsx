@@ -79,6 +79,7 @@ export function AppDrawer() {
       { id: "ai", icon: "robot-happy-outline", label: "Diesel AI", to: "/ai", words: "gemini chat assistente" },
       { id: "eobd", icon: "engine", label: "EOBD", to: "/eobd", words: "codici errore centralina dtc spia motore auto diagnosi" },
       { id: "tarature", icon: "file-table-outline", label: "Tarature", to: "/tarature", words: "pompe slide teoria" },
+      { id: "comparazioni", icon: "table-search", label: "Comparazioni", to: "/comparazioni", words: "pompanti equivalenze corrispondenze applicazioni codici tabelle iniettori" },
       { id: "guasti", icon: "car-wrench", label: "Guasti e soluzioni", to: "/storico-guasti", words: "memoria storico" },
       { id: "grafici", icon: "chart-box-outline", label: "Grafici AI", to: "/grafici" },
     ] },
