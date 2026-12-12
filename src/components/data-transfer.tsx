@@ -5,6 +5,8 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FS from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { useState } from "react";
+
+import { lab, loadLab } from "@/src/lib/lab";
 import { Platform, Text, View } from "react-native";
 
 import { queryClient } from "@/src/query-client";
@@ -47,7 +49,7 @@ export function DataTransfer() {
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [word, setWord] = useState("");
   const [mode, setMode] = useState<"unisci" | "sostituisci">("unisci");
-  const [withPhotos, setWithPhotos] = useState(true);
+  const [withPhotos, setWithPhotos] = useState(() => !!lab("backupPhotos"));
 
   const doExport = async () => {
     setBusy("export");
@@ -98,6 +100,7 @@ export function DataTransfer() {
     try {
       const merge = mode === "unisci";
       const t = await applyBackups(files, merge);
+      await loadLab(true); // impostazioni del Lab arrivate dal file
       toast.show(mergeSummary(t, merge, files.length));
       close();
       void queryClient.invalidateQueries();

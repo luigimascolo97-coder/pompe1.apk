@@ -12,6 +12,7 @@ import { eur, parseImporto } from "@/src/lib/format";
 import type { Job, Part, Vehicle } from "@/src/lib/types";
 import { Button, Card, IconButton, Input, MaterialCommunityIcons, SelectSheet } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
+import { lab } from "@/src/lib/lab";
 import { availableEquivalents } from "@/src/local/equiv";
 import { makeStyles, spacing, fonts, fontSizes, radius, useTheme } from "@/src/theme";
 
@@ -69,7 +70,7 @@ export function JobPartsSection({ job }: { job: Job }) {
     queryKey: ["equivalents", selected?.id],
     // gruppo di equivalenza collegato + articoli che condividono un codice, solo con giacenza
     queryFn: async () => (await availableEquivalents(selected as never)).map((e) => ({ id: e.id, name: e.name, quantity: e.quantity, warehouse: e.vehicle_id ? (vehiclesQ.data ?? []).find((v) => v.id === e.vehicle_id)?.name ?? "Furgone" : "Officina", location: e.location ?? "", sale_price: e.sale_price ?? 0 })),
-    enabled: short,
+    enabled: short && !!lab("suggestEquiv"),
   });
   const swaps = (eqQ.data ?? []).filter((e) => e.quantity > 0);
   const swapTo = (id: string) => {

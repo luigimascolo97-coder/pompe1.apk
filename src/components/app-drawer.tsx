@@ -12,6 +12,7 @@ import type { DashboardStats } from "@/src/lib/types";
 import { countIssues } from "@/src/local/quality";
 import { IconButton, MaterialCommunityIcons } from "@/src/components/ui";
 import { YearChips } from "@/src/components/year-chips";
+import { useLab } from "@/src/lib/lab";
 import { useYear } from "@/src/lib/year";
 import { makeStyles, spacing, fonts, fontSizes, radius, useLook, useTheme } from "@/src/theme";
 
@@ -44,6 +45,9 @@ export function AppDrawer() {
   const router = useRouter();
   const path = usePathname();
   const year = useYear();
+  const l = useLab();
+  const big = !!l.drawerBig;
+  const [searchOpen, setSearchOpen] = useState(false);
   const { user } = useAuth();
   const [search, setSearch] = useState("");
   const settingsQ = useSettings();
@@ -73,6 +77,7 @@ export function AppDrawer() {
     ] },
     { title: "Diesel AI e tecnica", items: [
       { id: "ai", icon: "robot-happy-outline", label: "Diesel AI", to: "/ai", words: "gemini chat assistente" },
+      { id: "eobd", icon: "engine", label: "EOBD", to: "/eobd", words: "codici errore centralina dtc spia motore auto diagnosi" },
       { id: "tarature", icon: "file-table-outline", label: "Tarature", to: "/tarature", words: "pompe slide teoria" },
       { id: "guasti", icon: "car-wrench", label: "Guasti e soluzioni", to: "/storico-guasti", words: "memoria storico" },
       { id: "grafici", icon: "chart-box-outline", label: "Grafici AI", to: "/grafici" },
@@ -97,6 +102,7 @@ export function AppDrawer() {
     { title: "Archivio", items: [
       { id: "controllo", icon: "check-decagram-outline", label: "Controllo archivio", to: "/controllo", badge: issuesQ.data ?? 0, tone: "error" },
       { id: "backup", icon: "database-export-outline", label: "Backup e scambio dati", to: "/backup", words: "json wifi esporta importa" },
+      { id: "lab", icon: "flask-outline", label: "Lab · impostazioni avanzate", to: "/lab", words: "interruttori temi colori profili privacy smanettone" },
       { id: "impostazioni", icon: "cog-outline", label: "Impostazioni", to: "/impostazioni", words: "tema gemini modello" },
     ] },
   ];
@@ -126,11 +132,18 @@ export function AppDrawer() {
             <IconButton icon="close" onPress={close} testID="drawer-close" />
           </View>
           <YearChips testID="drawer-year" />
+          {!l.drawerSearch && !searchOpen ? (
+            <Pressable onPress={() => setSearchOpen(true)} style={styles.item} testID="drawer-search-open">
+              <MaterialCommunityIcons name="magnify" size={20} color={colors.muted} />
+              <Text style={styles.sub}>Cerca una sezione…</Text>
+            </Pressable>
+          ) : (
           <View style={styles.search}>
             <MaterialCommunityIcons name="magnify" size={20} color={colors.muted} />
             <TextInput value={search} onChangeText={setSearch} placeholder="Cerca una sezione…" placeholderTextColor={colors.muted} style={styles.searchInput} autoCorrect={false} testID="drawer-search" />
             {search ? <Pressable onPress={() => setSearch("")} hitSlop={12} testID="drawer-search-clear"><MaterialCommunityIcons name="close-circle" size={20} color={colors.muted} /></Pressable> : null}
           </View>
+          )}
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: spacing.md }}>
             {shown.length === 0 ? <Text style={[styles.sub, { padding: spacing.md }]} testID="drawer-empty">Nessuna sezione trovata.</Text> : null}
             {shown.map((g) => (
@@ -139,10 +152,10 @@ export function AppDrawer() {
                 {g.items.map((it) => {
                   const active = it.to.split("?")[0] === path && !it.to.includes("?");
                   return (
-                    <Pressable key={it.id} onPress={() => go(it)} testID={`drawer-${it.id}`} style={({ pressed }) => [styles.item, active && { backgroundColor: colors.surfaceTertiary }, pressed && { opacity: 0.7 }]}>
-                      <MaterialCommunityIcons name={it.icon as never} size={22} color={active ? colors.brandPrimary : colors.onSurfaceSecondary} />
+                    <Pressable key={it.id} onPress={() => go(it)} testID={`drawer-${it.id}`} style={({ pressed }) => [styles.item, big && { minHeight: 56 }, active && { backgroundColor: colors.surfaceTertiary }, pressed && { opacity: 0.7 }]}>
+                      <MaterialCommunityIcons name={it.icon as never} size={big ? 30 : 22} color={active ? colors.brandPrimary : colors.onSurfaceSecondary} />
                       <Text style={[styles.label, active && { color: colors.brandPrimary }]} numberOfLines={1}>{it.label}</Text>
-                      {it.badge ? (
+                      {it.badge && !l.drawerNoBadges ? (
                         <View style={[styles.badge, { backgroundColor: it.tone === "warning" ? colors.warning : colors.error }]} testID={`drawer-${it.id}-badge`}>
                           <Text style={[styles.badgeText, { color: colors.onBrandPrimary }]}>{it.badge}</Text>
                         </View>

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 
+import { privacyOn } from "@/src/lib/lab";
 import { api } from "@/src/lib/api";
 import { loadFlows } from "@/src/lib/finance";
 import type { Job } from "@/src/lib/types";
@@ -10,7 +11,7 @@ import { useYear, yearOf } from "@/src/lib/year";
 import { makeStyles, spacing, fonts, fontSizes, useLook } from "@/src/theme";
 
 type Rec = Record<string, unknown>;
-const eur = (n: number) => `${Math.round(n).toLocaleString("it-IT")} €`;
+const eur = (n: number) => (privacyOn() ? "•••• €" : `${Math.round(n).toLocaleString("it-IT")} €`);
 
 export function HomeYear() {
   const year = useYear();

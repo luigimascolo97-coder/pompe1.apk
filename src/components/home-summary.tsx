@@ -3,12 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 
+import { privacyOn } from "@/src/lib/lab";
 import { api } from "@/src/lib/api";
 import { MaterialCommunityIcons } from "@/src/components/ui";
 import { makeStyles, spacing, fonts, fontSizes, useLook, useTheme } from "@/src/theme";
 
 type Rec = Record<string, unknown>;
-const eur = (n: number) => `${Math.round(n).toLocaleString("it-IT")} €`;
+const eur = (n: number) => (privacyOn() ? "•••• €" : `${Math.round(n).toLocaleString("it-IT")} €`);
 
 export function HomeSummary({ oggi, sospesi, scorte, year }: { oggi: number; sospesi: number; scorte: number; year: number }) {
   const styles = useStyles();

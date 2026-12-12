@@ -5,12 +5,14 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 
 import { api } from "@/src/lib/api";
+import { lab } from "@/src/lib/lab";
 import { eur, fmtDate, parseImporto, todayStr } from "@/src/lib/format";
 import type { Job, JobPayment } from "@/src/lib/types";
 import { Badge, Button, Card, Chip, DateField, IconButton, Input } from "@/src/components/ui";
 import { useToast } from "@/src/components/toast";
 import { makeStyles, spacing, fonts, fontSizes } from "@/src/theme";
 
+const payId = () => `pay_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const VAT = 22;
 const METHODS: [string, string][] = [["contanti", "Contanti"], ["portafoglio", "Portafogli"], ["bonifico", "Bonifico"], ["pos", "POS / Carta"], ["assegno", "Assegno"]];
@@ -38,7 +40,8 @@ export function JobPaymentsSection({ job }: { job: Job }) {
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState<string | null>(todayStr());
-  const [method, setMethod] = useState("contanti");
+  const [method, setMethod] = useState(() => lab<string>("payMethod"));
+  const [armed, setArmed] = useState(false); // Lab: conferma prima del saldo al 100%
   const [note, setNote] = useState("");
   const due = jobDue(job);
   const payments = job.payments ?? [];
@@ -55,12 +58,12 @@ export function JobPaymentsSection({ job }: { job: Job }) {
       if (!(p.amount > 0)) throw new Error("Importo non valido");
       if (p.amount > due.rest + 0.005) throw new Error(`L'importo supera il residuo (${eur(due.rest)})`);
       let cash_move_id: string | null = null;
-      const account = ACCOUNT[p.method];
+      const account = lab("payToCash") ? ACCOUNT[p.method] : undefined;
       if (account) {
         const m = await api.post<{ id: string }>("/api/cash/moves", { kind: "incasso", amount: p.amount, account, purpose: "officina", description: `Lavoro ${job.customer_name}${job.vehicle ? ` · ${job.vehicle}` : ""}`.slice(0, 190), date: p.date });
         cash_move_id = m?.id ?? null;
       }
-      await store([...payments, { id: `pay_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, amount: r2(p.amount), date: p.date, method: p.method, note: p.note, cash_move_id }]);
+      await store([...payments, { id: payId(), amount: r2(p.amount), date: p.date, method: p.method, note: p.note, cash_move_id }]);
       return p;
     },
     onSuccess: (p) => {
@@ -145,7 +148,7 @@ export function JobPaymentsSection({ job }: { job: Job }) {
             ) : (
               <View style={styles.row}>
                 <Button label="Acconto" icon="cash-plus" variant="secondary" size="sm" onPress={() => setOpen(true)} style={{ flex: 1 }} testID="job-pay-partial" />
-                <Button label={`Saldo ${eur(due.rest)}`} icon="check-all" size="sm" loading={add.isPending} onPress={() => add.mutate({ amount: due.rest, method, date: todayStr(), note: payments.length ? "Saldo" : "Saldo completo" })} style={{ flex: 1 }} testID="job-pay-full" />
+                <Button label={armed ? "Conferma saldo" : `Saldo ${eur(due.rest)}`} icon="check-all" size="sm" loading={add.isPending} onPress={() => (lab("confirmFull") && !armed ? setArmed(true) : add.mutate({ amount: due.rest, method, date: todayStr(), note: payments.length ? "Saldo" : "Saldo completo" }))} style={{ flex: 1 }} testID="job-pay-full" />
               </View>
             )}
             <Text style={styles.sub}>Contanti e Portafogli entrano anche in Cassa e portafogli.</Text>
