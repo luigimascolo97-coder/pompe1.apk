@@ -4,6 +4,7 @@
 import { useMemo } from "react";
 import { Appearance, StyleSheet, useColorScheme, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
 
+import { useLab } from "@/src/lib/lab";
 import { usePrefs } from "@/src/lib/prefs";
 
 export type ColorScheme = "light" | "dark";
@@ -107,12 +108,27 @@ export function setColorScheme(scheme: ColorScheme | null) {
 }
 
 // tema scelto in Impostazioni: Scuro, Chiaro, Tecnico, Alto contrasto o Automatico (segue il telefono)
+const LAB_THEMES: Record<string, Partial<ThemeColors>> = {
+  carbonio: { surface: "#0B0B0C", surfaceSecondary: "#161618", surfaceTertiary: "#222226", border: "#33312C", divider: "#1E1D1B", brandPrimary: "#FFB300" },
+  oled: { surface: "#000000", surfaceSecondary: "#0A0A0A", surfaceTertiary: "#161616", border: "#262626", divider: "#141414" },
+  verde: { surface: "#07120C", surfaceSecondary: "#0E1E15", surfaceTertiary: "#173022", border: "#1F4A33", divider: "#12261B", brandPrimary: "#22C55E" },
+  blu: { surface: "#0A1020", surfaceSecondary: "#111A30", surfaceTertiary: "#1B2745", border: "#2A3A63", divider: "#16203A", brandPrimary: "#60A5FA" },
+};
+
 export function useTheme(): { scheme: ColorScheme; colors: ThemeColors; scale: number } {
   const system = useColorScheme();
   const { theme, uiSize } = usePrefs();
   const scheme: ColorScheme = theme === "system" ? (system === "light" ? "light" : "dark") : theme === "light" ? "light" : "dark";
-  const colors = theme === "tecnico" ? tecnico : theme === "contrasto" ? contrasto : (themes[scheme] ?? dark);
-  return { scheme, colors, scale: uiSize === "large" ? 1.15 : 1 };
+  const l = useLab();
+  const lt = String(l.theme);
+  const accent = String(l.accent || "");
+  // temi e accento del Lab sopra ai temi classici
+  const colors = useMemo(() => {
+    const base = lt === "giorno" ? light : lt === "contrasto" ? contrasto : LAB_THEMES[lt] ? ({ ...dark, ...LAB_THEMES[lt] } as ThemeColors) : theme === "tecnico" ? tecnico : theme === "contrasto" ? contrasto : (themes[scheme] ?? dark);
+    return accent ? ({ ...base, brandPrimary: accent, onBrandPrimary: accent === "#EF4444" ? "#FFFFFF" : "#111111" } as ThemeColors) : base;
+  }, [lt, accent, theme, scheme]);
+  const ts = Number(l.textScale) || 100;
+  return { scheme: lt === "giorno" ? "light" : LAB_THEMES[lt] || lt === "contrasto" ? "dark" : scheme, colors, scale: (uiSize === "large" ? 1.15 : 1) * (ts / 100) };
 }
 
 // Peso grafico: Leggero (niente ombre/animazioni), Bilanciato, Ricco (ombre morbide, micro-animazioni)
@@ -125,6 +141,18 @@ export interface Look {
   duration: number; // ms per le transizioni
 }
 export function useLook(): Look {
+  const base = useBaseLook();
+  const l = useLab();
+  const { colors } = useTheme();
+  const r = Number(l.radius);
+  const b = String(l.border);
+  // raggio e contorni scelti nel Lab (i contorni viaggiano con l'ombra, applicata a schede e riquadri)
+  return useMemo(() => {
+    const edge: ViewStyle = b === "nessuno" ? { borderWidth: 0 } : b === "marcato" ? { borderWidth: 2 } : b === "neon" ? { borderWidth: 1.5, borderColor: colors.brandPrimary, shadowColor: colors.brandPrimary, shadowOpacity: 0.5, shadowRadius: 8 } : {};
+    return { ...base, cardRadius: r >= 0 ? r : base.cardRadius, shadow: { ...base.shadow, ...edge } };
+  }, [base, r, b, colors.brandPrimary]);
+}
+function useBaseLook(): Look {
   const { weight, animations } = usePrefs();
   const motion = animations && weight !== "leggero";
   if (weight === "leggero") return { weight, motion, cardRadius: radius.sm, shadow: {}, pressed: { opacity: 0.7 }, duration: 0 };

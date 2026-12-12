@@ -4,6 +4,7 @@
 import * as FS from "expo-file-system/legacy";
 import { Platform } from "react-native";
 
+import { aiStyleNote } from "@/src/lib/lab";
 import { getPrefs } from "@/src/lib/prefs";
 import { storage } from "@/src/utils/storage";
 import { keepPhoto, photoUri } from "@/src/local/photos";
@@ -32,10 +33,10 @@ export function geminiKey(): string {
 type Part = { text: string } | { inline_data: { mime_type: string; data: string } };
 type Content = { role: "user" | "model"; parts: Part[] };
 
-export async function geminiGenerate(contents: Content[], system = SYSTEM, signal?: AbortSignal): Promise<string> {
+export async function geminiGenerate(contents: Content[], system = SYSTEM, signal?: AbortSignal, modelOverride?: string): Promise<string> {
   const key = geminiKey();
   if (!key) throw new Error("Manca la chiave di Google Gemini: aggiungila in Impostazioni > Diesel AI");
-  const model = geminiModel();
+  const model = modelOverride || geminiModel();
   let res: Response;
   try {
     res = await fetch(`${BASE}/${encodeURIComponent(model)}:generateContent`, {
@@ -60,6 +61,18 @@ export async function geminiGenerate(contents: Content[], system = SYSTEM, signa
   const text = body?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   if (!text.trim()) throw new Error("Gemini non ha dato una risposta, riprova con altre parole");
   return text.trim();
+}
+
+// modelli di testo che la chiave dell'utente può usare (elenco letto da Google: si aggiorna da solo quando escono versioni nuove)
+export async function listGeminiModels(): Promise<{ id: string; label: string }[]> {
+  const key = geminiKey();
+  if (!key) return [];
+  const res = await fetch(`${BASE}?pageSize=200`, { headers: { "x-goog-api-key": key } });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[] };
+  return (body.models ?? [])
+    .filter((m) => (m.supportedGenerationMethods ?? ["generateContent"]).includes("generateContent") && /models\/gemini-/.test(m.name) && !/tts|live|image|banana|embedding|transcribe|audio|robotics|computer|decision|omni|customtools|latest/i.test(m.name))
+    .map((m) => ({ id: m.name.replace("models/", ""), label: m.displayName || m.name.replace("models/", "") }));
 }
 
 // file locale (foto o audio) -> base64 per Gemini
@@ -173,7 +186,7 @@ export async function chatLocal(threadId: string, text: string, input: InFile | 
   }
   parts.push({ text: (text || (isDoc ? "Leggi questo documento" : many ? "Guarda queste foto" : "Guarda questa foto")) + hint });
   const data = await buildDataContext();
-  const system = `${SYSTEM}${mem ? `\nCose da ricordare sull'officina:\n${mem}` : ""}\n${ACTIONS_PROMPT}\nDATI DEL TELEFONO:\n${data}`;
+  const system = `${SYSTEM}${aiStyleNote()}${mem ? `\nCose da ricordare sull'officina:\n${mem}` : ""}\n${ACTIONS_PROMPT}\nDATI DEL TELEFONO:\n${data}`;
   const full = await geminiGenerate([...history, { role: "user", parts }], system, signal);
   const split = splitActions(full);
   const savedAll: string[] = [];

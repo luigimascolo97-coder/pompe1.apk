@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
 import { api } from "@/src/lib/api";
+import { lab, useLab } from "@/src/lib/lab";
 import { loadFlows } from "@/src/lib/finance";
 import type { Job, Vehicle } from "@/src/lib/types";
 
@@ -23,7 +24,11 @@ export function setYear(y: number) {
   active = y;
   listeners.forEach((l) => l());
 }
-export const useYear = () => useSyncExternalStore(subscribe, getYear, getYear);
+export function useYear() {
+  const l = useLab();
+  const y = useSyncExternalStore(subscribe, getYear, getYear);
+  return l.yearAuto ? y : Number(l.yearLock) || y; // anno bloccato dal Lab
+}
 
 export const yearOf = (d: unknown) => Number(String(d ?? "").slice(0, 4)) || 0;
 
@@ -32,7 +37,7 @@ export function yearRange(found: number[], selected?: number): number[] {
   const now = new Date().getFullYear();
   const ok = found.filter((y) => y >= 2000 && y <= now + 30);
   const from = Math.min(FIRST_YEAR, now, ...ok);
-  const to = Math.max(now + 1, selected ?? 0, ...ok);
+  const to = Math.max(now + (lab<number>("yearExtra") || 1), selected ?? 0, ...ok);
   return Array.from({ length: to - from + 1 }, (_, i) => from + i);
 }
 

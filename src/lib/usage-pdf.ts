@@ -5,7 +5,7 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 
-import { eur } from "@/src/lib/format";
+import { eurRaw } from "@/src/lib/format";
 import type { Settings } from "@/src/lib/types";
 
 export interface UsageReport {
@@ -23,8 +23,8 @@ export function usageHtml(d: UsageReport, monthLabel: string, vehicleName: strin
   const rows = d.groups
     .map(
       (g) => `
-      <tr class="group"><td colspan="2">${esc(g.label)}</td><td class="num">${g.pieces}</td><td class="num">${eur(g.value)}</td></tr>
-      ${g.items.map((i) => `<tr><td class="ind">${esc(i.name)}</td><td>${esc(i.code || "")}</td><td class="num">${i.quantity}</td><td class="num">${eur(i.value)}</td></tr>`).join("")}`,
+      <tr class="group"><td colspan="2">${esc(g.label)}</td><td class="num">${g.pieces}</td><td class="num">${eurRaw(g.value)}</td></tr>
+      ${g.items.map((i) => `<tr><td class="ind">${esc(i.name)}</td><td>${esc(i.code || "")}</td><td class="num">${i.quantity}</td><td class="num">${eurRaw(i.value)}</td></tr>`).join("")}`,
     )
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"/><title>Consumi furgone ${esc(vehicleName)} ${esc(monthLabel)}</title><style>
@@ -48,7 +48,7 @@ export function usageHtml(d: UsageReport, monthLabel: string, vehicleName: strin
       <div class="muted" style="text-align:right">${shopLines.join("<br/>")}</div>
     </div>
     <div class="kpis">
-      <div class="kpi"><span class="muted">Valore usato</span><b>${eur(d.value)}</b></div>
+      <div class="kpi"><span class="muted">Valore usato</span><b>${eurRaw(d.value)}</b></div>
       <div class="kpi"><span class="muted">Pezzi</span><b>${d.pieces}</b></div>
       <div class="kpi"><span class="muted">Lavori</span><b>${d.jobs}</b></div>
     </div>
@@ -56,7 +56,7 @@ export function usageHtml(d: UsageReport, monthLabel: string, vehicleName: strin
       d.groups.length
         ? `<table><thead><tr><th>Lavoro / ricambio</th><th>Codice</th><th class="num">Q.tà</th><th class="num">Valore</th></tr></thead>
       <tbody>${rows}</tbody>
-      <tfoot><tr><td colspan="2">Totale</td><td class="num">${d.pieces}</td><td class="num">${eur(d.value)}</td></tr></tfoot></table>`
+      <tfoot><tr><td colspan="2">Totale</td><td class="num">${d.pieces}</td><td class="num">${eurRaw(d.value)}</td></tr></tfoot></table>`
         : `<p class="muted">Nessun consumo registrato in questo mese.</p>`
     }
     <p class="muted" style="margin-top:18px">Valori al prezzo di vendita dei ricambi; i resi dai lavori sono sottratti. Generato il ${new Date().toLocaleDateString("it-IT")}.</p>

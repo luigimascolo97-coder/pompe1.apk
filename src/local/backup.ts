@@ -1,3 +1,4 @@
+import { lab } from "@/src/lib/lab";
 // File di backup unico (manuale o via Wi-Fi): costruzione, anteprima dell'unione e applicazione.
 // Formato invariato dalla versione 1: i backup delle versioni precedenti restano importabili.
 
@@ -11,7 +12,7 @@ import { exportTechFiles, importTechFiles, TECH_KEY, type TechDoc } from "@/src/
 const WH = "local_warehouse_db_v1";
 const AI_THREADS = "ai_threads_v1";
 // memoria e cronologia di Diesel AI + copia offline di olio e filtri
-export const LOCAL_KEYS = [...PHOTO_KEYS, AI_THREADS, "ai_memory_v1", "assistant_chat", "cache:/api/waste", "local_waste_v1", "local_cash_v1", "local_calibrations_v1", "equiv_groups_v1", "fleet_vehicles_v1", "techdocs_v1", "fault_memory_v1", "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
+export const LOCAL_KEYS = [...PHOTO_KEYS, AI_THREADS, "ai_memory_v1", "assistant_chat", "cache:/api/waste", "local_waste_v1", "local_cash_v1", "cars_v1", "eobd_history_v1", "lab_settings_v1", "lab_profiles_v1", "local_calibrations_v1", "equiv_groups_v1", "fleet_vehicles_v1", "techdocs_v1", "fault_memory_v1", "labor_types_v1", "tractors_v1", "field_restock_v1", "field_draft_v1", "local_warehouse_on", ...["parts", "moves", "load_items", "prices", "vans", "imported_at"].map((k) => `${WH}:${k}`)];
 
 export interface BackupFile {
   app: "dieseltech";
@@ -84,6 +85,7 @@ export async function buildBackup(opts: { photos?: boolean } = {}): Promise<Back
   const withPhotos = opts.photos !== false;
   const server = await localDump();
   const local = await readLocal();
+  if (!lab("backupAi")) for (const k of Object.keys(local)) if (k === AI_THREADS || k.startsWith("ai_msgs_")) delete local[k]; // Lab: senza cronologia Diesel AI
   if (!withPhotos) for (const k of PHOTO_KEYS) delete local[k]; // non sovrascrive le foto già presenti sull'altro dispositivo
   const photo_files = withPhotos ? await exportPhotoFiles(photoRefs(local)) : {};
   const doc_files = withPhotos ? await exportTechFiles([...((local[TECH_KEY] as TechDoc[] | undefined) ?? []), ...calsAsDocs(local)]) : {};

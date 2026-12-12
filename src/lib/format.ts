@@ -1,9 +1,14 @@
+import { privacyOn } from "@/src/lib/lab";
 // Formattazione italiano: Euro, date, etichette di dominio.
 
 const MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
 const MESI_BREVI = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
 
+// importi nelle schermate: nascosti con la Modalità Privacy del Lab (messaggi e documenti usano eurRaw)
 export function eur(n: number | null | undefined): string {
+  return privacyOn() ? "•••• €" : eurRaw(n);
+}
+export function eurRaw(n: number | null | undefined): string {
   const value = typeof n === "number" && isFinite(n) ? n : 0;
   try {
     return new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" }).format(value);

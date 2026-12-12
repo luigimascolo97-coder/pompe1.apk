@@ -2,7 +2,7 @@
 
 import { Linking } from "react-native";
 
-import { eur, fmtDate } from "@/src/lib/format";
+import { eurRaw, fmtDate } from "@/src/lib/format";
 import type { Invoice, Settings } from "@/src/lib/types";
 
 // Numero in formato internazionale senza "+": i cellulari italiani senza prefisso ricevono il 39.
@@ -25,7 +25,7 @@ export function reminderMessage(invoice: Invoice, settings?: Settings | null): s
     `Gentile ${invoice.customer_name},`,
     `le ricordiamo che la fattura n. ${invoice.number} del ${fmtDate(invoice.issue_date)} ` +
       `${scaduta ? "è scaduta il" : "scade il"} ${fmtDate(invoice.due_date)}.`,
-    `Importo da saldare: ${eur(residuo)}.`,
+    `Importo da saldare: ${eurRaw(residuo)}.`,
   ];
   if (settings?.iban) {
     lines.push(`Può effettuare il bonifico su IBAN ${formatIban(settings.iban)}${settings.name ? ` intestato a ${settings.name}` : ""}, causale "Saldo fattura ${invoice.number}", oppure pagare in officina.`);
