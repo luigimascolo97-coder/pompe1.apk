@@ -78,7 +78,6 @@ function Impostazioni() {
         </View>
       </Card>
 
-      <Button label="Lab · impostazioni avanzate" icon="flask-outline" variant="secondary" onPress={() => router.push("/lab")} testID="open-lab" />
       <SettingsSection title="Aspetto e schermo" sub={`${THEME_LABELS[prefs.theme]} · ${WEIGHT_LABELS[prefs.weight]} · ${prefs.uiSize === "large" ? "Grande" : "Standard"}`} icon="palette-outline" testID="sec-aspetto" defaultOpen>
         <Text style={styles.secLabel}>Tema</Text>
         <View style={styles.chips}>
@@ -189,6 +188,7 @@ function Impostazioni() {
         </SettingsSection>
       ) : null}
 
+      <Button label="Lab · impostazioni avanzate" icon="flask-outline" variant="secondary" onPress={() => router.push("/lab")} testID="open-lab" />
       <Text style={[styles.sub, { textAlign: "center" }]} testID="app-info-card">
         DieselTech Pro · v1.0 · accesso diretto senza login
       </Text>

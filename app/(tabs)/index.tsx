@@ -1,14 +1,14 @@
 // Home semplificata: al centro il furgone e il suo magazzino, il resto in "Altre sezioni".
 
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
 import { BrandSheet, ShopLogo, useLogoUrl, useSettings } from "@/src/components/brand";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Protected, useAuth } from "@/src/lib/auth";
-import { api } from "@/src/lib/api";
+import { api, refreshLive } from "@/src/lib/api";
 import { fmtDate, JOB_STATUS_LABELS } from "@/src/lib/format";
 import type { DashboardStats, Part, Vehicle } from "@/src/lib/types";
 import { VoiceFab } from "@/src/components/voice-fab";
@@ -64,6 +64,8 @@ function Dashboard() {
     });
   }, [router]);
 
+  // tornando in Home i riepiloghi (Sintesi operativa compresa) si ricalcolano dai dati del telefono
+  useFocusEffect(useCallback(() => refreshLive(), []));
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api.get<DashboardStats>("/api/stats/dashboard") });
   const vehiclesQ = useQuery({ queryKey: ["vehicles"], queryFn: () => api.get<Vehicle[]>("/api/vehicles") });
   const issuesQ = useQuery({ queryKey: ["archive-check-count"], queryFn: countIssues, staleTime: 60_000 });

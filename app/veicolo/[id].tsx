@@ -72,6 +72,7 @@ function VeicoloScreen() {
   const [editMode, setEditMode] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [renewalSheet, setRenewalSheet] = useState(false);
+  const [deadlineSheet, setDeadlineSheet] = useState(false);
 
   const vehicleQ = useQuery({ queryKey: ["vehicle", id], queryFn: () => api.get<Vehicle>(`/api/vehicles/${id}`), enabled: !isNew });
 
@@ -185,16 +186,21 @@ function VeicoloScreen() {
         title={v.name}
         subtitle={[v.brand, v.model].filter(Boolean).join(" ") || v.plate || undefined}
         onBack={() => safeBack(router)}
-        right={<IconButton icon="trash-can-outline" onPress={() => setConfirmDelete(true)} tone="danger" testID="veicolo-delete-button" />}
+        right={
+          <View style={{ flexDirection: "row" }}>
+            <IconButton icon="pencil" onPress={() => setEditMode(true)} testID="veicolo-edit-header-button" />
+            <IconButton icon="trash-can-outline" onPress={() => setConfirmDelete(true)} tone="danger" testID="veicolo-delete-button" />
+          </View>
+        }
       />
 
       <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: insets.bottom + 32, gap: spacing.md }}>
       <Badge label={v.vehicle_type === "personale" ? "Auto personale / Altro mezzo" : "Furgone aziendale"} tone="neutral" testID="veicolo-tipo-badge" />
       {v.vehicle_type === "personale" ? null : <CopyInventory vehicleId={v.id} />}
-      <SectionTitle>Scadenze</SectionTitle>
+      <SectionTitle action={<Text style={styles.link} onPress={() => setDeadlineSheet(true)} testID="veicolo-edit-deadlines-link">{deadlines.length ? "Modifica date" : "Imposta date"}</Text>}>Scadenze</SectionTitle>
       <Card testID="veicolo-deadline-card">
         {deadlines.length === 0 ? (
-          <Text style={styles.sub}>Nessuna scadenza impostata — aggiungila modificando il veicolo</Text>
+          <Text style={styles.sub}>Nessuna scadenza impostata: tocca &quot;Imposta date&quot; per salvare revisione, bollo e assicurazione</Text>
         ) : (
           deadlines.map((d) => {
             const giorni = daysUntil(d.data);
@@ -248,7 +254,7 @@ function VeicoloScreen() {
         </View>
       )}
 
-      {vehicleQ.data ? <VehicleService key={`${vehicleQ.data.km}-${vehicleQ.data.last_service_km}`} vehicle={vehicleQ.data} /> : null}
+      <VehicleService key={`${v.km}-${v.last_service_km}-${v.service_interval_km}-${v.service_date ?? ""}`} vehicle={v} />
       <VehicleCosts vehicleId={id} />
       <Button label="Magazzino del mezzo" icon="package-variant" onPress={() => router.push(`/furgone/${id}`)} testID="veicolo-magazzino-button" />
       <Button label="Modifica dati veicolo" variant="secondary" icon="pencil" onPress={() => setEditMode(true)} testID="veicolo-edit-toggle-button" />
@@ -259,6 +265,8 @@ function VeicoloScreen() {
         onClose={() => setRenewalSheet(false)}
         vehicleId={id}
       />
+
+      <DeadlineSheet visible={deadlineSheet} onClose={() => setDeadlineSheet(false)} vehicle={v} />
 
       <ConfirmDialog
         visible={confirmDelete}
@@ -321,7 +329,7 @@ function RenewalSheet({ visible, onClose, vehicleId }: { visible: boolean; onClo
           ))}
         </View>
       </View>
-      <DateField label="Data nuovo rinnovo" testID="renewal-input-data" value={data} onChange={setData} />
+      <DateField label={tipo === "manutenzione" ? "Data" : "Nuova scadenza (diventa la data sul mezzo)"} testID="renewal-input-data" value={data} onChange={setData} />
       <Input label="Costo (€)" testID="renewal-input-costo" value={costo} onChangeText={setCosto} keyboardType="decimal-pad" placeholder="0,00" />
       <SwitchRow label="Pagato" value={pagato} onChange={setPagato} testID="renewal-switch-pagato" />
       {sheetError ? (
@@ -332,6 +340,56 @@ function RenewalSheet({ visible, onClose, vehicleId }: { visible: boolean; onClo
       <View style={styles.sheetActions}>
         <Button label="Annulla" variant="secondary" onPress={onClose} testID="renewal-cancel-button" style={{ flex: 1 }} />
         <Button label="Salva rinnovo" onPress={submit} loading={renew.isPending} testID="renewal-save-button" style={{ flex: 2 }} />
+      </View>
+    </RenewalModal>
+  );
+}
+
+// Scadenze del mezzo (revisione, bollo, assicurazione): si impostano e si correggono qui, salvate subito sul mezzo
+function DeadlineSheet({ visible, onClose, vehicle }: { visible: boolean; onClose: () => void; vehicle: Vehicle }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const styles = useStyles();
+  const [dates, setDates] = useState<Record<string, string | null>>({});
+  const [sheetError, setSheetError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      setDates({ revisione_expiry: vehicle.revisione_expiry ?? null, bollo_expiry: vehicle.bollo_expiry ?? null, insurance_expiry: vehicle.insurance_expiry ?? null });
+      setSheetError(null);
+    }
+  }, [visible, vehicle.revisione_expiry, vehicle.bollo_expiry, vehicle.insurance_expiry]);
+
+  const saveDates = useMutation({
+    mutationFn: () => api.patch<Vehicle>(`/api/vehicles/${vehicle.id}`, dates),
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+      toast.show("Scadenze salvate");
+      onClose();
+    },
+    onError: (e) => setSheetError(e instanceof Error ? e.message : "Errore di salvataggio"),
+  });
+
+  const submit = () => {
+    const bad = Object.values(dates).some((d) => d && !isValidDateStr(d));
+    if (bad) return setSheetError("Data non valida (formato AAAA-MM-GG)");
+    setSheetError(null);
+    saveDates.mutate();
+  };
+
+  return (
+    <RenewalModal visible={visible} onClose={onClose} title="Scadenze del mezzo">
+      <DateField label="Scadenza revisione" testID="deadline-input-revisione" value={dates.revisione_expiry ?? null} onChange={(d) => setDates((x) => ({ ...x, revisione_expiry: d }))} />
+      <DateField label="Scadenza bollo" testID="deadline-input-bollo" value={dates.bollo_expiry ?? null} onChange={(d) => setDates((x) => ({ ...x, bollo_expiry: d }))} />
+      <DateField label="Scadenza assicurazione" testID="deadline-input-assicurazione" value={dates.insurance_expiry ?? null} onChange={(d) => setDates((x) => ({ ...x, insurance_expiry: d }))} />
+      {sheetError ? (
+        <Text style={styles.sheetErrorText} testID="deadline-error">
+          {sheetError}
+        </Text>
+      ) : null}
+      <View style={styles.sheetActions}>
+        <Button label="Annulla" variant="secondary" onPress={onClose} testID="deadline-cancel-button" style={{ flex: 1 }} />
+        <Button label="Salva scadenze" onPress={submit} loading={saveDates.isPending} testID="deadline-save-button" style={{ flex: 2 }} />
       </View>
     </RenewalModal>
   );
